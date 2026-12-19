@@ -179,22 +179,6 @@ export function fromPixel(layout: PaneLayout, { x, y }: { x: number; y: number }
 }
 
 /**
- * The world point under a pixel of a pane: the pane's in-plane coordinates, and the cursor's along its normal.
- * @param layout - pane layout.
- * @param pixel - pixel in the pane.
- * @param cursor - the current cursor.
- * @returns the point.
- */
-export function pointAt(layout: PaneLayout, pixel: { x: number; y: number }, cursor: Point3): Point3 {
-  const { inPlane: [u, v] } = SLICE_ORIENTATIONS[layout.orientation]
-  const [pu, pv] = fromPixel(layout, pixel)
-  const point: Point3 = [...cursor]
-  point[u] = pu
-  point[v] = pv
-  return point
-}
-
-/**
  * Move a point one voxel along a pane's normal (a wheel step), staying inside the volume.
  * @param volume - the volume.
  * @param orientation - pane orientation.
@@ -395,20 +379,13 @@ export interface StackGeometry {
   grid: { nx: number; ny: number; fov: [number, number] }
 }
 
-/** Preserve valid cursor coordinates when moving between the plan and result tabs. */
-export function stackCursor({ slice, grid }: StackGeometry, cursor: Point3 | null): Point3 {
+/** Use the stack centre as the initial plane on each axis. */
+export function stackCentre(slice: StackGeometry['slice']): Point3 {
   const { normal, inPlane } = SLICE_ORIENTATIONS[slice.orientation]
   const at: Point3 = [0, 0, 0]
-  inPlane.forEach((axis, i) => {
-    const centre = slice.offset?.[i] ?? 0
-    const half = grid.fov[i]! * 500
-    const mm = cursor?.[axis] ?? centre
-    at[axis] = mm >= centre - half && mm < centre + half ? mm : centre
-  })
-  const positions = slice.positions ?? [slice.position]
-  const half = (slice.spacing ?? slice.thickness) / 2
-  const mm = cursor?.[normal] ?? slice.position
-  at[normal] = mm >= positions[0]! - half && mm < positions.at(-1)! + half ? mm : slice.position
+  at[inPlane[0]] = slice.offset?.[0] ?? 0
+  at[inPlane[1]] = slice.offset?.[1] ?? 0
+  at[normal] = slice.position
   return at
 }
 
@@ -425,16 +402,13 @@ export function stackVolume(stack: Float32Array, count: number, { slice, grid }:
   const { normal, inPlane: [u, v] } = SLICE_ORIENTATIONS[slice.orientation]
   const dims: Point3 = [0, 0, 0]
   const voxel: Point3 = [0, 0, 0]
-  const centre: Point3 = [0, 0, 0]
+  const centre = stackCentre(slice)
   dims[u] = grid.nx
   dims[v] = grid.ny
   dims[normal] = count
   voxel[u] = grid.fov[0] * 1e3 / grid.nx
   voxel[v] = grid.fov[1] * 1e3 / grid.ny
   voxel[normal] = slice.spacing ?? slice.thickness
-  centre[u] = slice.offset?.[0] ?? 0
-  centre[v] = slice.offset?.[1] ?? 0
-  centre[normal] = slice.position
   const data = new Float32Array(grid.nx * grid.ny * count)
   const at: Point3 = [0, 0, 0]
   for (let s = 0; s < count; s++) {

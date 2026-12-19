@@ -444,8 +444,9 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     const originX = Number(await axis.getAttribute('x1'))
     const canvas = axialPane.locator('canvas')
     const rect = (await canvas.boundingBox())!
-    const cursor = ortho.locator('[data-pulseos-sim-cursor]')
-    const before = await cursor.getAttribute('data-pulseos-sim-cursor')
+    const displayed = () => ortho.locator('canvas').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
+    const before = await displayed()
+    expect(await ortho.locator('svg circle').count()).toBe(0)
     const pointerX = Math.round(rect.x + originX + 12)
     await page.mouse.move(pointerX, rect.y + rect.height / 2)
     await page.keyboard.down('Control')
@@ -456,7 +457,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
       await page.mouse.wheel(0, 100)
     } finally { await page.keyboard.up('Control') }
     await expect.poll(() => fit.textContent()).toBe('1×')
-    expect(await cursor.getAttribute('data-pulseos-sim-cursor')).toBe(before)
+    expect(await displayed()).toEqual(before)
     await lines.uncheck()
     expect(await references.count()).toBe(0)
     expect(await markers.count()).toBe(3)
@@ -470,10 +471,19 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await page.mouse.move(cx + 50 * scale, cy, { steps: 3 })
     await page.mouse.up()
     await expect.poll(() => summary.getAttribute('data-pulseos-sim-prescription')).toBe('axial · 3 slices × 20 mm at -10 … +30 mm · FOV 100 × 100 mm at +50, 0 mm')
-    // Clicking outside the box moves the crosshair, and the other panes follow.
-    await page.mouse.click(axial.x + axial.width / 2 - 80 * scale, axial.y + axial.height / 2)
-    await expect.poll(async () => Number((await ortho.locator('[data-pulseos-sim-cursor]').getAttribute('data-pulseos-sim-cursor'))!.split(',')[0])).toBeCloseTo(-80, 0)
-    // The target follows the sampled FOV, even when the linked cursor is elsewhere.
+    // Moving the box, clicking inside and dragging outside leave all three images alone.
+    await page.mouse.click(cx + 35 * scale, cy)
+    await page.mouse.move(cx - 80 * scale, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx - 60 * scale, cy + 15)
+    await page.mouse.up()
+    expect(await displayed()).toEqual(before)
+    // Only the hovered pane scrolls. Reversing the wheel returns to the same image.
+    await page.mouse.wheel(0, 100)
+    await expect.poll(async () => (await displayed())[0]).not.toBe(before[0])
+    expect((await displayed()).slice(1)).toEqual(before.slice(1))
+    await page.mouse.wheel(0, -100)
+    await expect.poll(displayed).toEqual(before)
     const marker = ortho.locator('[data-pulseos-sim-pane="axial"] [data-pulseos-sim-centre]')
     const target = (await marker.boundingBox())!
     expect(target.x + target.width / 2).toBeCloseTo(cx + 50 * scale, 0)
@@ -487,6 +497,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await page.mouse.up()
     await expect.poll(async () => Number(await panel().getByRole('spinbutton', { name: 'FOV along u (mm)' }).inputValue())).toBeCloseTo(200 / 3, 0)
     expect((await marker.boundingBox())!.x).toBeCloseTo(target.x)
+    expect(await displayed()).toEqual(before)
     await panel().getByRole('spinbutton', { name: 'FOV along u (mm)' }).fill('100')
     await lines.uncheck()
     await shot('12c-plan')
@@ -502,8 +513,16 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     expect(Object.fromEntries(new URL((await sent).url()).searchParams)).toMatchObject({ fov: '100', offset: '50,0', slices: '3' })
     await expect.poll(() => panel().locator('[data-pulseos-sim-slice]').textContent(), { timeout: 30_000 }).toBe('axial · 3 slices × 20 mm at -10 … +30 mm · FOV 100 × 100 mm at +50, 0 mm')
     // A spectral run of several slices has one map plane per slice, named by its position.
-    const slider = panel().getByRole('slider', { name: 'Slice' })
-    await expect.poll(() => slider.getAttribute('max'), { timeout: 10_000 }).toBe('2')
+    const readout = panel().locator('[data-pulseos-sim-index]')
+    await readout.waitFor({ timeout: 10_000 })
+    expect(await panel().getByRole('slider', { name: 'Slice' }).count()).toBe(0)
+    const map = panel().locator('canvas[aria-label^="Simulated Z map"]')
+    const initial = Number(await readout.getAttribute('data-pulseos-sim-index'))
+    await map.click()
+    expect(Number(await readout.getAttribute('data-pulseos-sim-index'))).toBe(initial)
+    const step = initial === 0 ? 1 : -1
+    await page.mouse.wheel(0, -100 * step)
+    await expect.poll(() => readout.getAttribute('data-pulseos-sim-index')).toBe(String(initial + step))
     await shot('12d-stack-result')
     await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('tubes')
     await panel().getByRole('combobox', { name: 'Phantom' }).selectOption('brain-cest')

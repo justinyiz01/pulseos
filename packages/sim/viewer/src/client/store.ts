@@ -50,8 +50,8 @@ export interface SimSnapshot {
   readonly pick: { rev: number | null; phantom: string | null; engine: string | null; params: string | null } & SlicePick
   /** Plan or result; null: plan until the first run, then result. */
   readonly mode: PanelMode | null
-  /** Crosshair of the three-pane views, world mm; null centres it on the planned slices. */
-  readonly cursor: Point3 | null
+  /** Scrolled positions in world mm, independent for each scout and result. */
+  readonly planes: Readonly<Record<string, Point3>>
   readonly guides: SliceGuides
   /** List the MT/CEST parameter sets an engine that simulates the water pool only would otherwise hide. */
   readonly showExchangeSets: boolean
@@ -66,7 +66,7 @@ export const NO_SLICE: SlicePick = { slice: null, orientation: null, fov: null, 
 const INITIAL: SimSnapshot = {
   status: 'loading', error: null, state: null, pinnedRun: null, view: 'image', phase: false,
   guides: { lines: true, centre: true },
-  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, mode: null, cursor: null, toast: null, loaded: 0,
+  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, mode: null, planes: {}, toast: null, loaded: 0,
 }
 
 /**
@@ -467,7 +467,7 @@ export class SimStore {
   setPick(patch: Partial<SimSnapshot['pick']>): void { this.set({ pick: { ...this.snapshot.pick, ...patch } }) }
   setMode(mode: PanelMode): void { this.set({ mode }) }
   setGuides(guides: SliceGuides): void { this.set({ guides }) }
-  setCursor(cursor: Point3 | null): void { this.set({ cursor }) }
+  setPlanes(key: string, planes: Point3): void { this.set({ planes: { ...this.snapshot.planes, [key]: planes } }) }
   dismissToast(): void { this.set({ toast: null }) }
 
   /** Show the latest run of a revision and phantom (a chip click); false when there is none. */

@@ -1,14 +1,9 @@
-/**
- * Three linked orthogonal panes over a volume, in the manner of 3D Slicer and ITK-SNAP: axial, sagittal and coronal
- * planes through one cursor, plus an info pane. Click or drag to move the cursor, scroll to step through a
- * pane's slices, right-drag for window/level, double-click a pane's title to enlarge it. With a plan, the
- * prescribed region is drawn in every pane and can be moved (drag inside) or resized (drag an edge).
- */
+/** Scroll each plane independently. Drag the prescription to move or resize it. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SLICE_ORIENTATIONS, type SliceOrientation } from '@pulseos/sim-protocol'
 import { num, type Palette } from './draw.ts'
 import {
-  AXIS_ENDS, AXIS_NAMES, dragPrescription, dragWindow, hitRegion, inside, paneLayout, planeOf, pointAt, stepNormal, toPixel,
+  AXIS_ENDS, AXIS_NAMES, dragPrescription, dragWindow, hitRegion, inside, paneLayout, planeOf, stepNormal, toPixel,
   voxelCentre, voxelIndex, windowed, type Handle, type PaneLayout, type Point3, type Prescription, type Region, type Volume,
 } from './ortho.ts'
 import type { SliceGuides } from './store.ts'
@@ -32,12 +27,12 @@ export interface Plan {
 export interface OrthoProps {
   volume: Volume
   palette: Palette
-  /** Centre of the prescribed group or the active result slice, independent of the in-plane cursor. */
+  /** Centre of the prescribed group or the active result slice, independent of the displayed planes. */
   centre: Point3
   guides: SliceGuides
   onGuides(guides: SliceGuides): void
-  cursor: Point3
-  onCursor(cursor: Point3): void
+  planes: Point3
+  onPlanes(planes: Point3): void
   window: [number, number]
   onWindow(window: [number, number]): void
   /** Value range of the volume, for the window/level drag speed. */
@@ -45,9 +40,9 @@ export interface OrthoProps {
   plan?: Plan | undefined
   /** Accessible name of the whole view. */
   label: string
-  /** Text of a voxel value in the info pane. */
+  /** Format window limits. */
   valueText?: (value: number) => string
-  /** Extra content of the info pane, below the cursor readout. */
+  /** Extra content of the info pane, below the window controls. */
   info?: ReactNode
 }
 
@@ -67,17 +62,10 @@ function useSize<T extends HTMLElement>(): [React.RefObject<T>, { width: number;
   return [ref, size]
 }
 
-const valueAt = (volume: Volume, point: Point3): number | undefined => {
-  if (!([0, 1, 2] as const).every(axis => inside(volume, axis, point[axis]))) return undefined
-  const [x, y, z] = ([0, 1, 2] as const).map(axis => voxelIndex(volume, axis, point[axis]))
-  return volume.data[(z! * volume.dims[1] + y!) * volume.dims[0] + x!]
-}
-
 const signed = (mm: number) => `${mm > 0 ? '+' : ''}${num(Math.round(mm * 10) / 10)}`
 
-export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, onCursor, window, onWindow, range, plan, label, valueText = num, info }: OrthoProps) {
+export function OrthoView({ volume, palette, centre, guides, onGuides, planes, onPlanes, window, onWindow, range, plan, label, valueText = num, info }: OrthoProps) {
   const [maximized, setMaximized] = useState<SliceOrientation | null>(null)
-  const value = valueAt(volume, cursor)
   const shown = maximized === null ? PANES : [maximized]
   return (
     <div className={`${styles.ortho} ${maximized === null ? '' : styles.orthoSingle}`} role="group" aria-label={label} data-pulseos-sim-ortho="">
@@ -93,24 +81,20 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, o
         {guides.centre && <span className={styles.mono}>x {signed(centre[0])} · y {signed(centre[1])} · z {signed(centre[2])} mm</span>}
       </div>
       {shown.map(orientation => (
-        <Pane centre={centre} guides={guides} key={orientation} orientation={orientation} volume={volume} palette={palette} cursor={cursor} onCursor={onCursor}
+        <Pane centre={centre} guides={guides} key={orientation} orientation={orientation} volume={volume} palette={palette} planes={planes} onPlanes={onPlanes}
           window={window} onWindow={onWindow} range={range} plan={plan}
           maximized={maximized === orientation} onToggle={() => { setMaximized(m => (m === orientation ? null : orientation)) }} />
       ))}
       {maximized === null && (
-        <div className={styles.orthoInfo} aria-label="Cursor">
-          <div className={styles.mono} data-pulseos-sim-cursor={cursor.map(c => Math.round(c * 10) / 10).join(',')}>
-            x {signed(cursor[0])} · y {signed(cursor[1])} · z {signed(cursor[2])} mm
-          </div>
-          <div className={`${styles.mono} ${styles.muted}`}>{value === undefined || Number.isNaN(value) ? 'outside' : `value ${valueText(value)}`}</div>
+        <div className={styles.orthoInfo}>
           <div className={`${styles.mono} ${styles.muted}`}>
             window {valueText(window[0])} – {valueText(window[1])}
             <button type="button" className={styles.linkButton} onClick={() => { onWindow(range) }}>reset</button>
           </div>
           {info}
           <div className={styles.hint}>
-            Click to position the cursor · scroll through slices · Ctrl/⌘ + scroll to zoom · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
-            {plan === undefined ? '' : ' · drag the box to move it, its edges to resize (edges along the slice normal add slices)'}
+            Scroll to change slices in one pane · Ctrl/⌘ + scroll to zoom · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
+            {plan === undefined ? '' : ' · drag inside the box to move it or drag an edge to resize'}
           </div>
         </div>
       )}
@@ -119,13 +103,12 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, o
 }
 
 type Drag =
-  | { kind: 'cursor' }
   | { kind: 'pan'; x: number; y: number }
   | { kind: 'window'; x: number; y: number; start: [number, number] }
   | { kind: 'region'; x: number; y: number; handle: Handle; start: Prescription; locked: Region | undefined }
 
 const CURSORS: Record<string, string> = { move: 'move', left: 'ew-resize', right: 'ew-resize', top: 'ns-resize', bottom: 'ns-resize', 'left,top': 'nwse-resize', 'bottom,right': 'nwse-resize', 'right,top': 'nesw-resize', 'bottom,left': 'nesw-resize' }
-const cursorOf = (handle: Handle | undefined) => (handle === undefined ? 'crosshair' : handle === 'move' ? 'move' : CURSORS[Object.keys(handle).toSorted().join(',')] ?? 'crosshair')
+const cursorOf = (handle: Handle | undefined) => (handle === undefined ? 'default' : handle === 'move' ? 'move' : CURSORS[Object.keys(handle).toSorted().join(',')] ?? 'default')
 
 function pixelOf(event: React.PointerEvent): { x: number; y: number } {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -133,10 +116,9 @@ function pixelOf(event: React.PointerEvent): { x: number; y: number } {
 }
 
 /** Project both guides through the same pan and zoom as the image. Keep the target hollow and fixed in screen pixels. */
-function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 'centre' | 'guides'> & { layout: PaneLayout }) {
+function Guides({ layout, centre, guides }: Pick<OrthoProps, 'centre' | 'guides'> & { layout: PaneLayout }) {
   const { inPlane: [u, v] } = SLICE_ORIENTATIONS[layout.orientation]
   const at = toPixel(layout, [0, 0])
-  const point = toPixel(layout, [cursor[u], cursor[v]])
   const target = toPixel(layout, [centre[u], centre[v]])
   const colour = (axis: number) => PANE_COLOURS[PANES.find(o => SLICE_ORIENTATIONS[o].normal === axis)!]
   const reticle = 'M-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0 M-11 0h8 M3 0h8 M0 -11v8 M0 3v8'
@@ -146,7 +128,6 @@ function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 
         <g opacity="0.85">
           {layout.uRange[0] <= 0 && layout.uRange[1] >= 0 && <line x1={at.x} x2={at.x} y1={layout.y0} y2={layout.y0 + layout.height} stroke={colour(u)} />}
           {layout.vRange[0] <= 0 && layout.vRange[1] >= 0 && <line y1={at.y} y2={at.y} x1={layout.x0} x2={layout.x0 + layout.width} stroke={colour(v)} />}
-          <circle cx={point.x} cy={point.y} r="2" stroke="#000" fill="#fff" />
         </g>
       )}
       {guides.centre && (
@@ -159,26 +140,27 @@ function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 
   )
 }
 
-interface PaneProps extends Pick<OrthoProps, 'centre' | 'guides' | 'volume' | 'palette' | 'cursor' | 'onCursor' | 'window' | 'onWindow' | 'range' | 'plan'> {
+interface PaneProps extends Pick<OrthoProps, 'centre' | 'guides' | 'volume' | 'palette' | 'planes' | 'onPlanes' | 'window' | 'onWindow' | 'range' | 'plan'> {
   orientation: SliceOrientation
   maximized: boolean
   onToggle(): void
 }
 
-function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, window, onWindow, range, plan, maximized, onToggle }: PaneProps) {
+function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, window, onWindow, range, plan, maximized, onToggle }: PaneProps) {
   const [box, size] = useSize<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | null>(null)
-  const { zoom, pan, setPan, scale, reset } = useZoom(canvas, direction => { onCursor(stepNormal(volume, orientation, cursor, direction)) })
-  const [hover, setHover] = useState<string>('crosshair')
+  const { zoom, pan, setPan, scale, reset } = useZoom(canvas, direction => { onPlanes(stepNormal(volume, orientation, planes, direction)) })
+  const [hover, setHover] = useState<string>('default')
   const { normal, inPlane: [u, v] } = SLICE_ORIENTATIONS[orientation]
   const layout: PaneLayout | null = size.width > 0 && size.height > 0 ? paneLayout(volume, orientation, size, zoom) : null
   if (layout !== null) {
     layout.x0 += pan.x
     layout.y0 += pan.y
   }
-  const index = voxelIndex(volume, normal, cursor[normal])
-  const within = inside(volume, normal, cursor[normal])
+  const index = voxelIndex(volume, normal, planes[normal])
+  const within = inside(volume, normal, planes[normal])
+  const displayed = within ? voxelCentre(volume, normal, index) : planes[normal]
   useEffect(() => {
     const element = canvas.current
     if (element === null || layout === null) return
@@ -194,19 +176,19 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
     g.setTransform(dpr, 0, 0, dpr, 0, 0)
     g.fillStyle = '#000'
     g.fillRect(0, 0, size.width, size.height)
-    const plane = planeOf(volume, orientation, cursor)
+    const plane = planeOf(volume, orientation, planes)
     const bitmap = document.createElement('canvas')
     bitmap.width = plane.width
     bitmap.height = plane.height
     bitmap.getContext('2d')!.putImageData(new ImageData(windowed(plane.values, window), plane.width, plane.height), 0, 0)
     g.imageSmoothingEnabled = false
-    const planes = volume.planes
-    if (!planes || planes.axis === normal) {
+    const sampled = volume.planes
+    if (!sampled || sampled.axis === normal) {
       g.drawImage(bitmap, layout.x0, layout.y0, layout.width, layout.height)
     } else {
       // Draw each strip up to its neighbours' midpoints, matching nearestPlane even for uneven spacing.
-      const positions = planes.positions
-      const horizontal = planes.axis === u
+      const positions = sampled.positions
+      const horizontal = sampled.axis === u
       const [lo, hi] = horizontal ? layout.uRange : layout.vRange
       let start = lo
       positions.forEach((mm, i) => {
@@ -224,7 +206,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
       const region = plan.region
       const a = toPixel(layout, [region.min[u], region.max[v]])
       const b = toPixel(layout, [region.max[u], region.min[v]])
-      const crosses = cursor[normal] >= region.min[normal] && cursor[normal] <= region.max[normal]
+      const crosses = displayed >= region.min[normal] && displayed <= region.max[normal]
       const pNormal = SLICE_ORIENTATIONS[p.orientation].normal
       g.strokeStyle = palette.accent
       g.lineWidth = 1.5
@@ -265,19 +247,14 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
     g.textAlign = 'center'
     g.fillText(AXIS_ENDS[v][1], size.width / 2, 12)
     g.fillText(AXIS_ENDS[v][0], size.width / 2, size.height - 4)
-  }, [volume, orientation, cursor, window, plan, palette, size.width, size.height, layout?.scale, pan, u, v, normal])
-
-  const clampToVolume = (point: Point3): Point3 => point.map((mm, axis) => {
-    const n = volume.dims[axis as 0 | 1 | 2]
-    return Math.min(Math.max(mm, voxelCentre(volume, axis as 0 | 1 | 2, 0)), voxelCentre(volume, axis as 0 | 1 | 2, n - 1))
-  }) as Point3
+  }, [volume, orientation, planes, displayed, window, plan, palette, size.width, size.height, layout?.scale, pan, u, v, normal])
 
   return (
     <div className={styles.orthoPane} style={{ borderColor: PANE_COLOURS[orientation] }} data-pulseos-sim-pane={orientation}>
       <div className={styles.orthoTitle} onDoubleClick={onToggle} title="Double-click to enlarge or restore">
         <span style={{ color: PANE_COLOURS[orientation] }}>■</span> {orientation}
         <span className={styles.muted}>
-          {AXIS_NAMES[normal]} {within ? `${index + 1}/${volume.dims[normal]} · ${signed(voxelCentre(volume, normal, index))} mm` : `outside (${signed(cursor[normal])} mm)`}
+          {AXIS_NAMES[normal]} {within ? `${index + 1}/${volume.dims[normal]} · ${signed(displayed)} mm` : `outside (${signed(displayed)} mm)`}
         </span>
         <span className={styles.spacer} />
         <span className={styles.paneZoom} onDoubleClick={(e) => { e.stopPropagation() }}>
@@ -292,7 +269,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
       </div>
       <div className={styles.orthoCanvas} ref={box}>
         <canvas
-          ref={canvas} role="img" aria-label={`${orientation} plane, ${AXIS_NAMES[normal]} ${signed(cursor[normal])} mm`} style={{ cursor: hover }} title="Ctrl/⌘ + scroll to zoom · scroll through slices"
+          ref={canvas} role="img" aria-label={`${orientation} plane, ${AXIS_NAMES[normal]} ${signed(displayed)} mm`} style={{ cursor: hover }} title="Ctrl/⌘ + scroll to zoom · scroll through slices"
           onContextMenu={(e) => { e.preventDefault() }}
           onPointerDown={(e) => {
             if (layout === null) return
@@ -311,10 +288,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
             const handle = plan === undefined ? undefined : hitRegion(layout, plan.region, pixel)
             if (plan !== undefined && handle !== undefined) {
               drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.prescription, locked: guides.centre ? plan.region : undefined }
-              return
             }
-            drag.current = { kind: 'cursor' }
-            onCursor(clampToVolume(pointAt(layout, pixel, cursor)))
           }}
           onPointerMove={(e) => {
             if (layout === null) return
@@ -325,22 +299,16 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
               return
             }
             if (current.kind === 'pan') setPan({ x: pixel.x - current.x, y: pixel.y - current.y })
-            else if (current.kind === 'cursor') onCursor(clampToVolume(pointAt(layout, pixel, cursor)))
             else if (current.kind === 'window') onWindow(dragWindow(current.start, range, pixel.x - current.x, pixel.y - current.y))
             else if (plan !== undefined) plan.onChange(dragPrescription(current.start, orientation, current.handle, [(pixel.x - current.x) / layout.scale, (current.y - pixel.y) / layout.scale], plan.bounds, current.locked))
           }}
           onPointerUp={(e) => {
-            const current = drag.current
-            if (layout && current?.kind === 'region') {
-              const pixel = pixelOf(e)
-              if (Math.hypot(pixel.x - current.x, pixel.y - current.y) < 3) onCursor(clampToVolume(pointAt(layout, pixel, cursor)))
-            }
             drag.current = null
             if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
           }}
           onPointerCancel={() => { drag.current = null }}
         />
-        {layout && <Guides layout={layout} cursor={cursor} centre={centre} guides={guides} />}
+        {layout && <Guides layout={layout} centre={centre} guides={guides} />}
       </div>
     </div>
   )

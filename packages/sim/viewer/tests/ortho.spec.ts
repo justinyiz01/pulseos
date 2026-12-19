@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { complexValues, sliceOf } from '../src/client/draw.ts'
 import {
-  autoWindow, dragPrescription, dragWindow, fromPixel, hitRegion, paneLayout, planeOf, previewSlabs, regionOf, slicePositions, stackCursor, stackVolume, stepNormal, toPixel,
+  autoWindow, dragPrescription, dragWindow, fromPixel, hitRegion, paneLayout, planeOf, previewSlabs, regionOf, slicePositions, stackCentre, stackVolume, stepNormal, toPixel,
   voxelCentre, voxelIndex, windowed, type Prescription, type Region, type Volume,
 } from '../src/client/ortho.ts'
 
@@ -26,7 +26,7 @@ describe('volume axes', () => {
 })
 
 describe('planes', () => {
-  it('take the voxels of the cursor plane with row 0 the highest v', () => {
+  it('take the voxels of the displayed plane with row 0 the highest v', () => {
     const axial = planeOf(volume, 'axial', [0, 0, 5])
     expect([axial.width, axial.height]).toEqual([4, 3])
     expect([...axial.values]).toEqual([20, 21, 22, 23, 16, 17, 18, 19, 12, 13, 14, 15])
@@ -166,11 +166,11 @@ describe('result stacks', () => {
       grid: { nx: 1, ny: 1, fov: [0.02, 0.03] as [number, number] },
     }
     const vol = stackVolume(Float32Array.of(1, 2, 3, 4), 4, geometry)
-    const at = stackCursor(geometry, [50, 0, 1])
+    const at = stepNormal(vol, 'axial', stackCentre(geometry.slice), 0)
     expect(at).toEqual([40, -60, 1])
     expect(stepNormal(vol, 'axial', at, -1)).toEqual([40, -60, -1])
     expect(voxelIndex(vol, 2, 0)).toBe(2)
-    expect(planeOf(vol, 'axial', stackCursor(geometry, null)).values[0]).toBe(3)
+    expect(planeOf(vol, 'axial', stackCentre(geometry.slice)).values[0]).toBe(3)
   })
 
   it('slice stacked parts and turn complex values into magnitude or masked phase', () => {
