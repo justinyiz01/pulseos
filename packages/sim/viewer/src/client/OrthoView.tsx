@@ -11,6 +11,7 @@ import {
   AXIS_ENDS, AXIS_NAMES, dragPrescription, dragWindow, hitRegion, inside, paneLayout, planeOf, pointAt, stepNormal, toPixel,
   voxelCentre, voxelIndex, windowed, type Handle, type PaneLayout, type Point3, type Prescription, type Region, type Volume,
 } from './ortho.ts'
+import type { SliceGuides } from './store.ts'
 import styles from './panel.module.css'
 
 /** Pane colours of 3D Slicer: a crosshair line takes the colour of the pane whose plane it is. */
@@ -30,6 +31,10 @@ export interface Plan {
 export interface OrthoProps {
   volume: Volume
   palette: Palette
+  /** Centre of the prescribed group or the active result slice, independent of the in-plane cursor. */
+  centre: Point3
+  guides: SliceGuides
+  onGuides(guides: SliceGuides): void
   cursor: Point3
   onCursor(cursor: Point3): void
   window: [number, number]
@@ -69,14 +74,25 @@ const valueAt = (volume: Volume, point: Point3): number | undefined => {
 
 const signed = (mm: number) => `${mm > 0 ? '+' : ''}${num(Math.round(mm * 10) / 10)}`
 
-export function OrthoView({ volume, palette, cursor, onCursor, window, onWindow, range, plan, label, valueText = num, info }: OrthoProps) {
+export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, onCursor, window, onWindow, range, plan, label, valueText = num, info }: OrthoProps) {
   const [maximized, setMaximized] = useState<SliceOrientation | null>(null)
   const value = valueAt(volume, cursor)
   const shown = maximized === null ? PANES : [maximized]
   return (
     <div className={`${styles.ortho} ${maximized === null ? '' : styles.orthoSingle}`} role="group" aria-label={label} data-pulseos-sim-ortho="">
+      <div className={styles.guides} role="group" aria-label="Slice guides">
+        <label title="Show the intersections with the other two planes">
+          <input type="checkbox" checked={guides.lines} onChange={e => { onGuides({ ...guides, lines: e.target.checked }) }} />
+          Reference lines
+        </label>
+        <label title={plan ? 'Mark the center of the planned slice group' : 'Mark the center of the selected slice'}>
+          <input type="checkbox" checked={guides.centre} onChange={e => { onGuides({ ...guides, centre: e.target.checked }) }} />
+          Slice center
+        </label>
+        {guides.centre && <span className={styles.mono}>x {signed(centre[0])} · y {signed(centre[1])} · z {signed(centre[2])} mm</span>}
+      </div>
       {shown.map(orientation => (
-        <Pane key={orientation} orientation={orientation} volume={volume} palette={palette} cursor={cursor} onCursor={onCursor}
+        <Pane centre={centre} guides={guides} key={orientation} orientation={orientation} volume={volume} palette={palette} cursor={cursor} onCursor={onCursor}
           window={window} onWindow={onWindow} range={range} plan={plan}
           maximized={maximized === orientation} onToggle={() => { setMaximized(m => (m === orientation ? null : orientation)) }} />
       ))}
@@ -115,13 +131,38 @@ function pixelOf(event: React.PointerEvent): { x: number; y: number } {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
 
-interface PaneProps extends Pick<OrthoProps, 'volume' | 'palette' | 'cursor' | 'onCursor' | 'window' | 'onWindow' | 'range' | 'plan'> {
+/** Project both guides through the same pan and zoom as the image. Keep the target hollow and fixed in screen pixels. */
+function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 'centre' | 'guides'> & { layout: PaneLayout }) {
+  const { inPlane: [u, v] } = SLICE_ORIENTATIONS[layout.orientation]
+  const at = toPixel(layout, [cursor[u], cursor[v]])
+  const target = toPixel(layout, [centre[u], centre[v]])
+  const colour = (axis: number) => PANE_COLOURS[PANES.find(o => SLICE_ORIENTATIONS[o].normal === axis)!]
+  const reticle = 'M-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0 M-11 0h8 M3 0h8 M0 -11v8 M0 3v8'
+  return (
+    <svg className={styles.guideOverlay} width="100%" height="100%" aria-hidden="true" fill="none">
+      {guides.lines && (
+        <g opacity="0.85">
+          <line x1={at.x} x2={at.x} y1={layout.y0} y2={layout.y0 + layout.height} stroke={colour(u)} />
+          <line y1={at.y} y2={at.y} x1={layout.x0} x2={layout.x0 + layout.width} stroke={colour(v)} />
+        </g>
+      )}
+      {guides.centre && (
+        <g transform={`translate(${target.x} ${target.y})`} strokeLinecap="round" data-pulseos-sim-centre="">
+          <path d={reticle} stroke="#000" strokeWidth="3" opacity="0.85" />
+          <path d={reticle} stroke="#fff" strokeWidth="1.5" />
+        </g>
+      )}
+    </svg>
+  )
+}
+
+interface PaneProps extends Pick<OrthoProps, 'centre' | 'guides' | 'volume' | 'palette' | 'cursor' | 'onCursor' | 'window' | 'onWindow' | 'range' | 'plan'> {
   orientation: SliceOrientation
   maximized: boolean
   onToggle(): void
 }
 
-function Pane({ orientation, volume, palette, cursor, onCursor, window, onWindow, range, plan, maximized, onToggle }: PaneProps) {
+function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, window, onWindow, range, plan, maximized, onToggle }: PaneProps) {
   const [box, size] = useSize<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | null>(null)
@@ -228,23 +269,6 @@ function Pane({ orientation, volume, palette, cursor, onCursor, window, onWindow
       for (const corner of [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }]) g.fillRect(corner.x - 3, corner.y - 3, 6, 6)
     }
 
-    // Crosshair: the line where another pane's plane cuts this one, in that pane's colour.
-    const at = toPixel(layout, [cursor[u], cursor[v]])
-    const of = (axis: number) => PANES.find(o => SLICE_ORIENTATIONS[o].normal === axis)!
-    g.lineWidth = 1
-    g.globalAlpha = 0.85
-    g.strokeStyle = PANE_COLOURS[of(u)]
-    g.beginPath()
-    g.moveTo(at.x, layout.y0)
-    g.lineTo(at.x, layout.y0 + layout.height)
-    g.stroke()
-    g.strokeStyle = PANE_COLOURS[of(v)]
-    g.beginPath()
-    g.moveTo(layout.x0, at.y)
-    g.lineTo(layout.x0 + layout.width, at.y)
-    g.stroke()
-    g.globalAlpha = 1
-
     // Orientation letters at the edges.
     g.font = '11px ui-monospace, monospace'
     g.fillStyle = palette.muted
@@ -330,6 +354,7 @@ function Pane({ orientation, volume, palette, cursor, onCursor, window, onWindow
           }}
           onPointerCancel={() => { drag.current = null }}
         />
+        {layout && <Guides layout={layout} cursor={cursor} centre={centre} guides={guides} />}
       </div>
     </div>
   )

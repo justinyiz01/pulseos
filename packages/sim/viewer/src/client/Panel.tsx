@@ -4,7 +4,7 @@ import type { ParamSetInfo } from '@pulseos/sim-library'
 import { describeSlice, MAX_SLICES, SLICE_ORIENTATION_IDS, SLICE_ORIENTATIONS, type ImageRunRecord, type PhantomInfo, type SimJob, type SimRunRecord, type SliceOrientation, type SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
 import { busiestSlice, cestMap, complexValues, DARK, fitAspect, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, sliceOf, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
-import { autoWindow, dragWindow, nearestPlane, previewSlabs, stackCursor, stackVolume, voxelIndex, type Point3, type Region, type Volume } from './ortho.ts'
+import { autoWindow, dragWindow, nearestPlane, previewSlabs, stackCursor, stackVolume, voxelCentre, voxelIndex, type Point3, type Region, type Volume } from './ortho.ts'
 import { OrthoView } from './OrthoView.tsx'
 import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, picksOf, poolsText, prescriptionOf, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
@@ -363,6 +363,7 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
   })
   return (
     <OrthoView
+      centre={centre} guides={snap.guides} onGuides={guides => { store.setGuides(guides) }}
       volume={scout.volume} palette={palette} cursor={cursor} onCursor={(c) => { store.setCursor(c) }}
       window={window ?? range} onWindow={setWindow} range={range}
       label={`Plan the slices on ${phantom}`}
@@ -862,15 +863,19 @@ function StackView({ run, snap, store, palette, phase }: { run: ImageRunRecord; 
   if (volume === undefined) return <div className={styles.canvasBox}><span className={styles.overlay}><span className={styles.spinner} /></span></div>
   const cursor = stackCursor({ slice: run.slice!, grid: run.grid }, snap.cursor)
   const { normal } = SLICE_ORIENTATIONS[run.slice!.orientation]
+  const index = voxelIndex(volume, normal, cursor[normal])
+  const centre: Point3 = [...volume.centre]
+  centre[normal] = voxelCentre(volume, normal, index)
   return (
     <OrthoView
+      centre={centre} guides={snap.guides} onGuides={guides => { store.setGuides(guides) }}
       volume={volume} palette={palette} cursor={cursor} onCursor={(c) => { store.setCursor(c) }}
       window={window ?? range} onWindow={setWindow} range={range}
       label={`Simulated image ${phase ? 'phase' : 'magnitude'}, ${count} slices, r${run.rev}, ${run.phantom}`}
       valueText={phase ? (v) => `${num(v)} rad` : num}
       info={(
         <div className={`${styles.mono} ${styles.muted}`}>
-          slice {voxelIndex(volume, normal, cursor[normal]) + 1}/{count} of {run.slice!.orientation} · image {run.grid.nx}×{run.grid.ny} · acquisition FOV {num(run.grid.fov[0] * 1e3)} × {num(run.grid.fov[1] * 1e3)} mm
+          slice {index + 1}/{count} of {run.slice!.orientation} · image {run.grid.nx}×{run.grid.ny} · acquisition FOV {num(run.grid.fov[0] * 1e3)} × {num(run.grid.fov[1] * 1e3)} mm
         </div>
       )}
     />

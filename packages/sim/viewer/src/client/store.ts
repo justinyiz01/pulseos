@@ -33,6 +33,9 @@ export type ScoutState =
   | { status: 'ready'; scout: ScoutResponse; volume: Volume }
   | { status: 'none'; error: string }
 
+/** Display preferences shared by the orthogonal planning and result views in this session. */
+export interface SliceGuides { lines: boolean; centre: boolean }
+
 export interface SimSnapshot {
   readonly status: 'loading' | 'ready' | 'unavailable'
   readonly error: string | null
@@ -49,6 +52,7 @@ export interface SimSnapshot {
   readonly mode: PanelMode | null
   /** Crosshair of the three-pane views, world mm; null centres it on the planned slices. */
   readonly cursor: Point3 | null
+  readonly guides: SliceGuides
   /** List the MT/CEST parameter sets an engine that simulates the water pool only would otherwise hide. */
   readonly showExchangeSets: boolean
   readonly toast: string | null
@@ -61,6 +65,7 @@ export const NO_SLICE: SlicePick = { slice: null, orientation: null, fov: null, 
 
 const INITIAL: SimSnapshot = {
   status: 'loading', error: null, state: null, pinnedRun: null, view: 'image', phase: false,
+  guides: { lines: true, centre: true },
   viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, mode: null, cursor: null, toast: null, loaded: 0,
 }
 
@@ -461,6 +466,7 @@ export class SimStore {
   toggleExchangeSets(): void { this.set({ showExchangeSets: !this.snapshot.showExchangeSets }) }
   setPick(patch: Partial<SimSnapshot['pick']>): void { this.set({ pick: { ...this.snapshot.pick, ...patch } }) }
   setMode(mode: PanelMode): void { this.set({ mode }) }
+  setGuides(guides: SliceGuides): void { this.set({ guides }) }
   setCursor(cursor: Point3 | null): void { this.set({ cursor }) }
   dismissToast(): void { this.set({ toast: null }) }
 

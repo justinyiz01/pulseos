@@ -421,6 +421,15 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await expect.poll(() => fit.textContent()).toBe('2×')
     await fit.click()
     await expect.poll(() => fit.textContent()).toBe('1×')
+    const lines = ortho.getByRole('checkbox', { name: 'Reference lines' })
+    const centre = ortho.getByRole('checkbox', { name: 'Slice center' })
+    const markers = ortho.locator('[data-pulseos-sim-centre]')
+    const references = ortho.locator('[data-pulseos-sim-pane] svg line')
+    await expect.poll(() => references.count()).toBe(6)
+    expect(await markers.count()).toBe(3)
+    await lines.uncheck()
+    expect(await references.count()).toBe(0)
+    expect(await markers.count()).toBe(3)
     // Drag the box 50 mm to the right in the axial pane (200 mm across).
     const axial = (await ortho.locator('[data-pulseos-sim-pane="axial"] canvas').boundingBox())!
     const scale = Math.min(axial.width, axial.height) / 200
@@ -434,7 +443,19 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     // Clicking outside the box moves the crosshair, and the other panes follow.
     await page.mouse.click(axial.x + axial.width / 2 - 80 * scale, axial.y + axial.height / 2)
     await expect.poll(async () => Number((await ortho.locator('[data-pulseos-sim-cursor]').getAttribute('data-pulseos-sim-cursor'))!.split(',')[0])).toBeCloseTo(-80, 0)
+    // The target follows the sampled FOV, even when the linked cursor is elsewhere.
+    const marker = ortho.locator('[data-pulseos-sim-pane="axial"] [data-pulseos-sim-centre]')
+    const target = (await marker.boundingBox())!
+    expect(target.x + target.width / 2).toBeCloseTo(cx + 50 * scale, 0)
+    expect(target.y + target.height / 2).toBeCloseTo(cy, 0)
     await shot('12c-plan')
+    await centre.uncheck()
+    expect(await markers.count()).toBe(0)
+    await lines.check()
+    expect(await references.count()).toBe(6)
+    expect(await markers.count()).toBe(0)
+    await centre.check()
+    expect(await markers.count()).toBe(3)
     const sent = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
     await panel().getByRole('button', { name: /Simulate/ }).first().click()
     expect(Object.fromEntries(new URL((await sent).url()).searchParams)).toMatchObject({ fov: '100', offset: '50,0', slices: '3' })
