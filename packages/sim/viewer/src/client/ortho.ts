@@ -253,8 +253,9 @@ export function previewSlabs(p: Prescription, volume: Volume) {
   region.max[v] = y.offset + y.size / 2
   region.min[normal] = positions[0]! - p.thickness / 2
   region.max[normal] = positions.at(-1)! + p.thickness / 2
-  const warning = outside ? 'Slice outside the phantom. Move the stack or reduce the slice count.'
-    : p.spacing <= 0 || p.fov.some(side => side <= 0) ? 'FOV and spacing must be positive.'
+  const warning = outside ? 'Slice outside the phantom. Choose a position within the phantom.'
+    : p.fov.some(side => side <= 0) ? 'FOV must be positive.'
+    : p.spacing <= 0 ? 'Spacing must be positive.'
       : new Set(positions).size < positions.length ? 'Some slices sample the same voxel plane. Increase the spacing.' : null
   return { region, positions, warning }
 }

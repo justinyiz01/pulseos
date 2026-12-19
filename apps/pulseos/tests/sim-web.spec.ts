@@ -381,6 +381,13 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     expect(await panel().locator('[data-pulseos-sim-voxel]').textContent()).toContain('csf 100%')
     await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40)
     await expect.poll(() => plot.getAttribute('aria-label')).toBe('Simulated Z-spectrum, r2, brain-cest')
+    const offsets = panel().getByRole('combobox', { name: 'Map offset' })
+    await offsets.selectOption({ label: '-4 ppm' })
+    await panel().getByRole('tab', { name: 'MTRasym' }).click()
+    expect(await offsets.locator('option').count()).toBe(9)
+    expect(await offsets.locator('option:checked').textContent()).toBe('3.5 ppm')
+    await panel().getByRole('tab', { name: 'Z-spectrum' }).click()
+    expect(await offsets.locator('option:checked').textContent()).toBe('-4 ppm')
   }, 90_000)
 
   it('simulates the coronal slice that was picked, drawn at its aspect ratio with the right voxel under the pointer', async () => {

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { ParamSetInfo } from '@pulseos/sim-library'
 import { describeSlice, SLICE_ORIENTATION_IDS, SLICE_ORIENTATIONS, type ImageRunRecord, type PhantomInfo, type SimJob, type SimRunRecord, type SliceOrientation, type SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
-import { busiestSlice, cestMap, complexValues, DARK, fitAspect, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, sliceOf, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
+import { busiestSlice, cestMap, complexValues, DARK, fitAspect, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, sliceOf, spectrumIndices, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
 import { autoWindow, dragWindow, nearestPlane, previewSlabs, stackCentre, stackVolume, voxelCentre, voxelIndex, type Point3, type Region, type Volume } from './ortho.ts'
 import { OrthoView } from './OrthoView.tsx'
 import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, poolsText, prescriptionOf, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
@@ -268,7 +268,7 @@ function SliceControls({ pick, phantom, store }: { pick: SimSnapshot['pick']; ph
   return (
     <>
       <label className={styles.chipBox} title="Orientation of the slices a 2D sequence is simulated on">
-        slice
+        2D slice
         <select className={styles.select} aria-label="Slice orientation" value={orientation}
           onChange={(e) => {
             const next = e.target.value as SliceOrientation
@@ -285,7 +285,7 @@ function SliceControls({ pick, phantom, store }: { pick: SimSnapshot['pick']; ph
           onChange={(e) => { store.setPick({ slice: number(e.target.value) }) }} />
         mm
       </label>
-      <label className={styles.chipBox} title="One centered FOV for both axes. The phantom limits the sampled area.">
+      <label className={styles.chipBox} title="Centered phantom crop for a 2D sequence. The sequence defines the acquisition FOV.">
         FOV
         <input type="number" className={styles.number} aria-label="FOV (mm)" placeholder={String(maxFov)} min={1} max={maxFov} step={1} value={pick.fov?.[0] ?? ''}
           onChange={e => { store.setFov(number(e.target.value)) }} />
@@ -529,9 +529,11 @@ function SpectrumBody({ run, store, palette, curve }: { run: SpectrumRunRecord; 
   )
 }
 
-const PLOT = { left: 44, right: 16, top: 10, bottom: 30 }
+const PLOT = { left: 74, right: 16, top: 10, bottom: 30 }
 
-const nearestOffset = (spectrum: Spectrum, ppm: number) => [...spectrum.offsets.keys()].reduce((best, i) => (Math.abs(spectrum.offsets[i]! - ppm) < Math.abs(spectrum.offsets[best]! - ppm) ? i : best), 0)
+function nearestOffset(spectrum: Spectrum, indices: number[], ppm: number) {
+  return indices.reduce((best, i) => Math.abs(spectrum.offsets[i]! - ppm) < Math.abs(spectrum.offsets[best]! - ppm) ? i : best)
+}
 
 /**
  * One slice of a 3D phantom (scroll to change slices), coloured by each voxel's Z (or MTRasym) at one offset. Hovering a
@@ -553,8 +555,10 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
   const dims = parts === undefined ? undefined : mapDims(parts)
   const defaultSlice = useMemo(() => (parts === undefined ? 0 : busiestSlice(parts, (meanOf ?? []).map(n => names.indexOf(n)).filter(i => i >= 0))), [parts, meanOf, names])
   const slice = Math.min(pickedSlice ?? defaultSlice, (dims?.[2] ?? 1) - 1)
-  const offset = pickedOffset ?? (spectrum === undefined ? 0 : nearestOffset(spectrum, 3.5))
-  const map = useMemo(() => (parts === undefined || spectrum === undefined ? undefined : cestMap(spectrum, parts, slice, offset, curve)), [parts, spectrum, slice, offset, curve])
+  const sorted = useMemo(() => spectrum === undefined ? [] : spectrumIndices(spectrum, curve), [spectrum, curve])
+  const offset = spectrum === undefined || sorted.length === 0 ? undefined
+    : pickedOffset !== null && sorted.includes(pickedOffset) ? pickedOffset : nearestOffset(spectrum, sorted, 3.5)
+  const map = useMemo(() => (parts === undefined || spectrum === undefined || offset === undefined ? undefined : cestMap(spectrum, parts, slice, offset, curve)), [parts, spectrum, slice, offset, curve])
   // A slice is drawn at its physical aspect (coronal 216 x 180 mm is not square); a whole volume is axial, with square voxels.
   const aspect = run.slice !== undefined ? run.slice.fov[0] / run.slice.fov[1] : dims === undefined ? 1 : dims[0] / dims[1]
   const { width, height } = fitAspect({ width: size.width - 8, height: size.height - 8 }, aspect)
@@ -598,17 +602,18 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
     g.drawImage(bitmap, 0, 0, width, height)
   }, [map, width, height, palette])
   const what = curve === 'z' ? 'Z' : 'MTRasym'
-  const ppm = spectrum?.offsets[offset]
-  const sorted = spectrum === undefined ? [] : [...spectrum.offsets.keys()].toSorted((a, b) => spectrum.offsets[b]! - spectrum.offsets[a]!)
+  const ppm = offset === undefined ? undefined : spectrum?.offsets[offset]
+  const unavailable = spectrum !== undefined && offset === undefined
   return (
     <div className={styles.mapColumn}>
       <div className={styles.mapControls}>
         <label className={styles.chipBox}>
           offset
-          <select className={styles.select} aria-label="Map offset" value={offset} onChange={(e) => { setOffset(Number(e.target.value)) }}>
+          <select className={styles.select} aria-label="Map offset" disabled={offset === undefined} value={offset ?? ''} onChange={(e) => { setOffset(Number(e.target.value)) }}>
             {sorted.map(i => <option key={i} value={i}>{num(spectrum!.offsets[i]!)} ppm</option>)}
           </select>
         </label>
+        {!oneSlice && !run.slice && <span className={styles.muted}>Whole volume · axial</span>}
         {!oneSlice && <SliceReadout index={slice} count={depth} mm={run.slice?.positions?.[slice]} />}
         {map !== undefined && <span className={`${styles.mono} ${styles.muted}`}>{what} {curve === 'z' ? num(map.range[0]) : asPercent(map.range[0])} – {curve === 'z' ? num(map.range[1]) : asPercent(map.range[1])}</span>}
       </div>
@@ -630,7 +635,8 @@ function CestMapView({ run, store, palette, curve, onVoxel }: { run: SpectrumRun
           }}
           onMouseLeave={() => { onVoxel(null) }}
         />
-        {map === undefined && <span className={styles.overlay}><span className={styles.spinner} /></span>}
+        {unavailable && <span className={styles.overlay}>No measured offsets for this map</span>}
+        {!unavailable && map === undefined && <span className={styles.overlay}><span className={styles.spinner} /></span>}
       </div>
     </div>
   )
@@ -742,6 +748,7 @@ function SpectrumView({ run, store, palette, curve, voxel }: { run: SpectrumRunR
         }}
         onMouseLeave={() => { setHover(null) }}
       />
+      {trace?.points.length === 0 && <span className={styles.overlay}>No measured points for {what}</span>}
       {hovered !== undefined && spectrum !== undefined && (
         <div className={styles.tooltip} style={{ left: Math.min(PLOT.left + hovered.x + 12, Math.max(0, width - 200)), top: 10 }} data-pulseos-sim-offset={num(hovered.ppm)}>
           <div className={styles.mono}>{num(hovered.ppm)} ppm</div>
