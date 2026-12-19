@@ -6,7 +6,7 @@
  * the phantom centre. A pane shows the plane of one orientation: its u axis runs left to right and its v axis
  * bottom to top (see `SLICE_ORIENTATIONS`), so an axial pane has anterior at the top and the patient's right on the right.
  */
-import { MAX_SLICES, slabCrop, slabIndex, SLICE_ORIENTATIONS, type PhantomAxis, type SliceOrientation } from '@pulseos/sim-protocol'
+import { slabCrop, slabIndex, SLICE_ORIENTATIONS, type PhantomAxis, type SliceOrientation } from '@pulseos/sim-protocol'
 
 export type Point3 = [number, number, number]
 
@@ -259,117 +259,36 @@ export function previewSlabs(p: Prescription, volume: Volume) {
   return { region, positions, warning }
 }
 
-/** Which part of a region's outline a drag holds: the inside (move), or edges named by their pane side. */
-export type Handle = 'move' | { left?: true; right?: true; top?: true; bottom?: true }
+/** Only the in-plane FOV edges are handles. A projected slab face never controls slice selection. */
+export type Handle = { left?: true; right?: true; top?: true; bottom?: true }
 
-/**
- * What a pixel grabs of a region drawn in a pane: an edge or corner within `tolerance` pixels, else the inside, else nothing.
- * @param layout - pane layout.
- * @param region - the region.
- * @param pixel - pointer position in the pane.
- * @param tolerance - grab distance in pixels.
- * @returns the handle, or undefined outside.
- */
-export function hitRegion(layout: PaneLayout, region: Region, pixel: { x: number; y: number }, tolerance = 5): Handle | undefined {
+export function hitRegion(layout: PaneLayout, region: Region, pixel: { x: number; y: number }, orientation: SliceOrientation, tolerance = 5): Handle | undefined {
   const { inPlane: [u, v] } = SLICE_ORIENTATIONS[layout.orientation]
+  const { normal } = SLICE_ORIENTATIONS[orientation]
   const a = toPixel(layout, [region.min[u], region.max[v]])
   const b = toPixel(layout, [region.max[u], region.min[v]])
   if (pixel.x < a.x - tolerance || pixel.x > b.x + tolerance || pixel.y < a.y - tolerance || pixel.y > b.y + tolerance) return undefined
-  const edges: { left?: true; right?: true; top?: true; bottom?: true } = {}
-  if (Math.abs(pixel.x - a.x) <= tolerance) edges.left = true
-  else if (Math.abs(pixel.x - b.x) <= tolerance) edges.right = true
-  if (Math.abs(pixel.y - a.y) <= tolerance) edges.top = true
-  else if (Math.abs(pixel.y - b.y) <= tolerance) edges.bottom = true
-  return Object.keys(edges).length > 0 ? edges : 'move'
+  const edges: Handle = {}
+  if (u !== normal) {
+    if (Math.abs(pixel.x - a.x) <= tolerance) edges.left = true
+    else if (Math.abs(pixel.x - b.x) <= tolerance) edges.right = true
+  }
+  if (v !== normal) {
+    if (Math.abs(pixel.y - a.y) <= tolerance) edges.top = true
+    else if (Math.abs(pixel.y - b.y) <= tolerance) edges.bottom = true
+  }
+  return Object.keys(edges).length ? edges : undefined
 }
 
-/** Mirror a dragged face about the displayed (voxel-snapped) centre. Only touch the dragged axes. */
-function resizeCentred(p: Prescription, pane: SliceOrientation, handle: Exclude<Handle, 'move'>, delta: [number, number], bounds: Region, box: Region): Prescription {
-  const { normal, inPlane } = SLICE_ORIENTATIONS[p.orientation]
+/** Return one centred FOV side in mm. At corners the larger movement sets both dimensions. */
+export function dragFov(box: Region, pane: SliceOrientation, handle: Handle, [du, dv]: [number, number]): number {
   const [u, v] = SLICE_ORIENTATIONS[pane].inPlane
-  const next: Prescription = { ...p, fov: [...p.fov], offset: [...p.offset] }
-  const resize = (axis: PhantomAxis, outward: number) => {
-    const centre = (box.min[axis] + box.max[axis]) / 2
-    const room = Math.min(centre - bounds.min[axis], bounds.max[axis] - centre)
-    if (axis !== normal) {
-      const i = axis === inPlane[0] ? 0 : 1
-      next.offset[i] = centre
-      next.fov[i] = Math.max(1, 2 * Math.min(room, box.max[axis] - centre + outward))
-    } else if (p.spacing > 0) {
-      // Add/remove pairs. With fractional spacing, skip counts whose snapped endpoints would shift the target.
-      const wanted = p.slices + 2 * Math.round(outward / p.spacing)
-      const n = Math.round((bounds.max[axis] - bounds.min[axis]) / p.thickness)
-      const snap = (mm: number) => (slabIndex(n, p.thickness, mm) + 0.5 - n / 2) * p.thickness
-      for (let count = p.slices % 2 || 2; count <= MAX_SLICES; count += 2) {
-        const half = (count - 1) * p.spacing / 2
-        if (p.position - half < bounds.min[axis] || p.position + half >= bounds.max[axis]) break
-        if (Math.abs((snap(p.position - half) + snap(p.position + half)) / 2 - centre) > 1e-6) continue
-        if (Math.abs(count - wanted) < Math.abs(next.slices - wanted)) next.slices = count
-      }
-    }
-  }
-  if (handle.left || handle.right) resize(u, handle.left ? -delta[0] : delta[0])
-  if (handle.bottom || handle.top) resize(v, handle.bottom ? -delta[1] : delta[1])
-  return next
-}
-
-/**
- * The prescription after dragging a handle of its region in a pane by a world distance. Moving shifts the region;
- * an in-plane edge of the prescription resizes the fov (keeping the opposite edge); an edge along its normal adds or
- * removes slices at the prescription's spacing. The result stays inside `bounds` and keeps at least one voxel.
- * @param p - prescription when the drag started.
- * @param pane - orientation of the pane dragged in.
- * @param handle - what was grabbed.
- * @param delta - world `[du, dv]` of the drag in the pane's axes.
- * @param bounds - the phantom's box.
- * @param locked - displayed region at drag start when the group centre is visible.
- * @returns the new prescription.
- */
-export function dragPrescription(p: Prescription, pane: SliceOrientation, handle: Handle, delta: [number, number], bounds: Region, locked?: Region): Prescription {
-  if (locked && handle !== 'move') return resizeCentred(p, pane, handle, delta, bounds, locked)
-  const { normal, inPlane } = SLICE_ORIENTATIONS[p.orientation]
-  const { inPlane: [pu, pv] } = SLICE_ORIENTATIONS[pane]
-  const region = regionOf(p)
-  const min: Point3 = [...region.min]
-  const max: Point3 = [...region.max]
-  const shift = (axis: PhantomAxis, d: number) => {
-    const moved = Math.min(Math.max(d, bounds.min[axis] - min[axis]), bounds.max[axis] - max[axis])
-    min[axis] += moved
-    max[axis] += moved
-  }
-  if (handle === 'move') {
-    shift(pu, delta[0])
-    shift(pv, delta[1])
-  } else {
-    const floor = (axis: PhantomAxis) => (axis === normal ? p.thickness : 1)
-    if (handle.left) min[pu] = Math.min(Math.max(min[pu] + delta[0], bounds.min[pu]), max[pu] - floor(pu))
-    if (handle.right) max[pu] = Math.max(Math.min(max[pu] + delta[0], bounds.max[pu]), min[pu] + floor(pu))
-    if (handle.bottom) min[pv] = Math.min(Math.max(min[pv] + delta[1], bounds.min[pv]), max[pv] - floor(pv))
-    if (handle.top) max[pv] = Math.max(Math.min(max[pv] + delta[1], bounds.max[pv]), min[pv] + floor(pv))
-  }
-  const centre = (axis: PhantomAxis) => (min[axis] + max[axis]) / 2
-  const size = (axis: PhantomAxis) => max[axis] - min[axis]
-  let slices = p.slices
-  if (handle !== 'move' && p.spacing > 0) {
-    const low = (pu === normal && handle.left) || (pv === normal && handle.bottom)
-    const high = (pu === normal && handle.right) || (pv === normal && handle.top)
-    if (low || high) {
-      // Quantize the moving edge only. Rounding the centre too would shift the fixed slice.
-      const room = low ? max[normal] - bounds.min[normal] : bounds.max[normal] - min[normal]
-      const limit = 1 + Math.floor((room - p.thickness) / p.spacing + 1e-6)
-      slices = Math.max(1, Math.min(MAX_SLICES, limit, 1 + Math.round((size(normal) - p.thickness) / p.spacing)))
-      const depth = p.thickness + (slices - 1) * p.spacing
-      if (low) min[normal] = max[normal] - depth
-      else max[normal] = min[normal] + depth
-    }
-  }
-  return {
-    ...p,
-    position: centre(normal),
-    fov: [size(inPlane[0]), size(inPlane[1])],
-    offset: [centre(inPlane[0]), centre(inPlane[1])],
-    slices,
-  }
+  const dx = handle.left ? -du : handle.right ? du : 0
+  const dy = handle.bottom ? -dv : handle.top ? dv : 0
+  const horizontal = (handle.left || handle.right) && (!(handle.bottom || handle.top) || Math.abs(dx) >= Math.abs(dy))
+  const axis = horizontal ? u : v
+  const side = box.max[axis] - box.min[axis] + 2 * (horizontal ? dx : dy)
+  return Math.max(1, Math.round(side * 10) / 10)
 }
 
 /** The geometry of a multi-slice result: the slices the engine applied and the image grid. */

@@ -121,30 +121,6 @@ export function prescriptionOf(pick: SlicePick, phantom: Pick<PhantomInfo, 'dims
   }
 }
 
-/** Round to a tenth of a millimetre, the precision the slice controls keep. */
-const tenth = (mm: number) => Math.round(mm * 10) / 10
-
-/**
- * The picks that request a prescription, given the phantom: a value equal to its default stays null.
- * @param p - the prescription, e.g. after a drag.
- * @param phantom - the phantom as listed.
- * @param centres - default position per orientation.
- * @returns the picks.
- */
-export function picksOf(p: Prescription, phantom: Pick<PhantomInfo, 'dims' | 'fov'>, centres?: Record<SliceOrientation, number>): SlicePick {
-  const full = prescriptionOf({ ...NO_SLICE, orientation: p.orientation }, phantom, centres)
-  const fov: [number, number] = [tenth(p.fov[0]), tenth(p.fov[1])]
-  const offset: [number, number] = [tenth(p.offset[0]), tenth(p.offset[1])]
-  return {
-    orientation: p.orientation === 'axial' ? null : p.orientation,
-    slice: tenth(p.position) === tenth(full.position) ? null : tenth(p.position),
-    fov: fov[0] >= tenth(full.fov[0]) && fov[1] >= tenth(full.fov[1]) ? null : fov,
-    offset: offset[0] === 0 && offset[1] === 0 ? null : offset,
-    slices: p.slices > 1 ? p.slices : null,
-    spacing: p.slices > 1 && tenth(p.spacing) !== tenth(full.thickness) ? tenth(p.spacing) : null,
-  }
-}
-
 /**
  * A phantom as its engine lists it.
  * @param state - panel state.
@@ -465,6 +441,9 @@ export class SimStore {
   togglePhase(): void { this.set({ phase: !this.snapshot.phase }) }
   toggleExchangeSets(): void { this.set({ showExchangeSets: !this.snapshot.showExchangeSets }) }
   setPick(patch: Partial<SimSnapshot['pick']>): void { this.set({ pick: { ...this.snapshot.pick, ...patch } }) }
+  setFov(side: number | null): void {
+    this.setPick({ fov: side === null ? null : [side, side] })
+  }
   setMode(mode: PanelMode): void { this.set({ mode }) }
   setGuides(guides: SliceGuides): void { this.set({ guides }) }
   setPlanes(key: string, planes: Point3): void { this.set({ planes: { ...this.snapshot.planes, [key]: planes } }) }

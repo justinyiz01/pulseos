@@ -1,12 +1,12 @@
 /** The Simulation page body. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ParamSetInfo } from '@pulseos/sim-library'
-import { describeSlice, MAX_SLICES, SLICE_ORIENTATION_IDS, SLICE_ORIENTATIONS, type ImageRunRecord, type PhantomInfo, type SimJob, type SimRunRecord, type SliceOrientation, type SpectrumRunRecord } from '@pulseos/sim-protocol'
+import { describeSlice, SLICE_ORIENTATION_IDS, SLICE_ORIENTATIONS, type ImageRunRecord, type PhantomInfo, type SimJob, type SimRunRecord, type SliceOrientation, type SpectrumRunRecord } from '@pulseos/sim-protocol'
 import type { SimPanelState } from '../routes.ts'
 import { busiestSlice, cestMap, complexValues, DARK, fitAspect, LIGHT, linePeak, mapDims, num, pixels, signalEnvelope, sliceOf, spectrumOf, spectrumTrace, voxelAtPoint, voxelSpectrum, voxelWeights, type Palette, type PixelMode, type Spectrum, type SpectrumCurve, type TissueSpectra } from './draw.ts'
 import { autoWindow, dragWindow, nearestPlane, previewSlabs, stackCentre, stackVolume, voxelCentre, voxelIndex, type Point3, type Region, type Volume } from './ortho.ts'
 import { OrthoView } from './OrthoView.tsx'
-import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, picksOf, poolsText, prescriptionOf, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
+import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, poolsText, prescriptionOf, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import { useZoom, useSliceScroll, type SliceStep } from './useZoom.ts'
 import styles from './panel.module.css'
@@ -259,22 +259,12 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
 const number = (value: string) => (value === '' ? null : Number(value))
 const mmOf = (metres: number) => Math.round(metres * 1e4) / 10
 
-/**
- * Slice orientation, stack position, number of slices and their spacing, and the in-plane FOV of a 2D sequence on a 3D
- * phantom; empty means the engine's default. The Plan view edits the same values by dragging, plus the region's offset.
- */
+/** A 2D plan selects one slice and a centred square crop of a 3D phantom. */
 function SliceControls({ pick, phantom, store }: { pick: SimSnapshot['pick']; phantom: PhantomInfo; store: SimStore }) {
   const orientation = pick.orientation ?? 'axial'
   const { normal, inPlane } = SLICE_ORIENTATIONS[orientation]
   const half = mmOf(phantom.fov[normal]) / 2
-  const extents = inPlane.map(axis => mmOf(phantom.fov[axis])) as [number, number]
-  const thickness = mmOf(phantom.fov[normal] / phantom.dims[normal])
-  const fov = pick.fov
-  const setFov = (axis: 0 | 1, value: number | null) => {
-    const next: [number, number] = [fov?.[0] ?? extents[0], fov?.[1] ?? extents[1]]
-    next[axis] = value ?? extents[axis]
-    store.setPick({ fov: next[0] >= extents[0] && next[1] >= extents[1] ? null : next })
-  }
+  const maxFov = Math.max(...inPlane.map(axis => mmOf(phantom.fov[axis])))
   return (
     <>
       <label className={styles.chipBox} title="Orientation of the slices a 2D sequence is simulated on">
@@ -295,26 +285,10 @@ function SliceControls({ pick, phantom, store }: { pick: SimSnapshot['pick']; ph
           onChange={(e) => { store.setPick({ slice: number(e.target.value) }) }} />
         mm
       </label>
-      <label className={styles.chipBox} title={`Number of slices, 1 to ${MAX_SLICES}; each is simulated on its own`}>
-        ×
-        <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="Slices" placeholder="1" min={1} max={MAX_SLICES} step={1} value={pick.slices ?? ''}
-          onChange={(e) => { const n = number(e.target.value); store.setPick({ slices: n === null || n <= 1 ? null : Math.min(MAX_SLICES, Math.round(n)) }) }} />
-        {(pick.slices ?? 1) > 1 && (
-          <>
-            spacing
-            <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="Slice spacing (mm)" placeholder={String(thickness)} min={0.1} step={0.5} value={pick.spacing ?? ''}
-              onChange={(e) => { store.setPick({ spacing: number(e.target.value) }) }} />
-            mm
-          </>
-        )}
-      </label>
-      <label className={styles.chipBox} title={`In-plane region, up to ${extents.join(' × ')} mm; empty is the whole phantom. Drag it in the Plan view to move it.`}>
+      <label className={styles.chipBox} title="One centered FOV for both axes. The phantom limits the sampled area.">
         FOV
-        <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="FOV along u (mm)" placeholder={String(extents[0])} min={1} max={extents[0]} step={1} value={fov?.[0] ?? ''}
-          onChange={(e) => { setFov(0, number(e.target.value)) }} />
-        ×
-        <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="FOV along v (mm)" placeholder={String(extents[1])} min={1} max={extents[1]} step={1} value={fov?.[1] ?? ''}
-          onChange={(e) => { setFov(1, number(e.target.value)) }} />
+        <input type="number" className={styles.number} aria-label="FOV (mm)" placeholder={String(maxFov)} min={1} max={maxFov} step={1} value={pick.fov?.[0] ?? ''}
+          onChange={e => { store.setFov(number(e.target.value)) }} />
         mm
       </label>
     </>
@@ -325,10 +299,7 @@ const signedMm = (mm: number) => `${mm > 0 ? '+' : ''}${num(Math.round(mm * 10) 
 
 const centreOf = (region: Region): Point3 => [0, 1, 2].map(a => (region.min[a as 0]! + region.max[a as 0]!) / 2) as Point3
 
-/**
- * The planning view: the phantom's scout in three linked panes, with the prescribed region drawn in each. Dragging the
- * region (or its edges) sets the slice picks the next simulation uses.
- */
+/** Show the phantom scout and the sampled region. Handles edit only the FOV. */
 function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: SimPanelState; store: SimStore; palette: Palette }) {
   useSyncExternalStore(store.subscribe, () => store.getSnapshot().loaded, () => 0)
   const { engineId, phantom, info } = chosenPhantom(snap, state)
@@ -352,8 +323,6 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
   }
   const { centres } = scout.scout
   const prescription = prescriptionOf(snap.pick, info, centres)
-  const extent = info.fov.map(m => m * 1e3) as Point3
-  const bounds: Region = { min: extent.map(e => -e / 2) as Point3, max: extent.map(e => e / 2) as Point3 }
   const { region, positions, warning } = previewSlabs(prescription, scout.volume)
   const centre = centreOf(region)
   // Start on the scout's reference planes. Editing the prescription never scrolls the scout.
@@ -369,21 +338,15 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
       volume={scout.volume} palette={palette} planes={planes} onPlanes={next => { store.setPlanes(scout.scout.resultKey, next) }}
       window={window ?? range} onWindow={setWindow} range={range}
       label={`Plan the slices on ${phantom}`}
-      plan={{ prescription, region, positions, bounds, onChange: (next) => { store.setPick(picksOf(next, info, centres)) } }}
+      plan={{ orientation: prescription.orientation, region, positions, onFov: side => {
+        store.setFov(Math.min(side, Math.max(mmOf(info.fov[u]), mmOf(info.fov[v]))))
+      } }}
       info={(
         <>
           <div className={styles.planSummary} data-pulseos-sim-prescription={applied}>{applied}</div>
           {warning !== null && <div className={styles.chg} role="alert">{warning}</div>}
-          <label className={styles.chipBox} title="Centre of the in-plane region from the phantom centre, along u and v; drag the box to set it">
-            offset
-            <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="Offset along u (mm)" step={1} value={snap.pick.offset?.[0] ?? 0}
-              onChange={(e) => { store.setPick({ offset: [number(e.target.value) ?? 0, snap.pick.offset?.[1] ?? 0] }) }} />
-            <input type="number" className={`${styles.number} ${styles.narrow}`} aria-label="Offset along v (mm)" step={1} value={snap.pick.offset?.[1] ?? 0}
-              onChange={(e) => { store.setPick({ offset: [snap.pick.offset?.[0] ?? 0, number(e.target.value) ?? 0] }) }} />
-            mm
-          </label>
           <div>
-            <button type="button" className={styles.plain} onClick={() => { store.setPick({ ...NO_SLICE, orientation: snap.pick.orientation }) }}>Reset region</button>
+            <button type="button" className={styles.plain} onClick={() => { store.setFov(null) }}>Reset FOV</button>
           </div>
           <div className={styles.muted}>
             The box follows the phantom voxel grid. Each slab is {num(prescription.thickness)} mm thick ({['x', 'y', 'z'][normal]} voxel). A 3D sequence ignores the slices and is simulated on the whole phantom (bmc).

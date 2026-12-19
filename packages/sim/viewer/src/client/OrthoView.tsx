@@ -1,10 +1,10 @@
-/** Scroll each plane independently. Drag the prescription to move or resize it. */
+/** Scroll each plane independently. Drag an in-plane edge to resize the centred FOV. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SLICE_ORIENTATIONS, type SliceOrientation } from '@pulseos/sim-protocol'
 import { num, type Palette } from './draw.ts'
 import {
-  AXIS_ENDS, AXIS_NAMES, dragPrescription, dragWindow, hitRegion, inside, paneLayout, planeOf, stepNormal, toPixel,
-  voxelCentre, voxelIndex, windowed, type Handle, type PaneLayout, type Point3, type Prescription, type Region, type Volume,
+  AXIS_ENDS, AXIS_NAMES, dragFov, dragWindow, hitRegion, inside, paneLayout, planeOf, stepNormal, toPixel,
+  voxelCentre, voxelIndex, windowed, type Handle, type PaneLayout, type Point3, type Region, type Volume,
 } from './ortho.ts'
 import type { SliceGuides } from './store.ts'
 import { useZoom } from './useZoom.ts'
@@ -16,12 +16,10 @@ export const PANE_COLOURS: Record<SliceOrientation, string> = { axial: '#e5484d'
 const PANES: SliceOrientation[] = ['axial', 'sagittal', 'coronal']
 
 export interface Plan {
-  prescription: Prescription
+  orientation: SliceOrientation
   region: Region
   positions: number[]
-  /** The phantom's box: the region stays inside it. */
-  bounds: Region
-  onChange(next: Prescription): void
+  onFov(side: number): void
 }
 
 export interface OrthoProps {
@@ -74,9 +72,9 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
           <input type="checkbox" checked={guides.lines} onChange={e => { onGuides({ ...guides, lines: e.target.checked }) }} />
           Reference lines (0 mm)
         </label>
-        <label title={plan ? 'Mark the slice group center and resize symmetrically around it' : 'Mark the center of the selected slice'}>
+        <label title={plan ? 'Mark the planned slice center' : 'Mark the center of the selected slice'}>
           <input type="checkbox" checked={guides.centre} onChange={e => { onGuides({ ...guides, centre: e.target.checked }) }} />
-          {plan ? 'Slice center · symmetric resize' : 'Slice center'}
+          Slice center
         </label>
         {guides.centre && <span className={styles.mono}>x {signed(centre[0])} · y {signed(centre[1])} · z {signed(centre[2])} mm</span>}
       </div>
@@ -94,7 +92,7 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
           {info}
           <div className={styles.hint}>
             Scroll to change slices in one pane · Ctrl/⌘ + scroll to zoom · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
-            {plan === undefined ? '' : ' · drag inside the box to move it or drag an edge to resize'}
+            {plan === undefined ? '' : ' · drag a handle to resize the centered FOV'}
           </div>
         </div>
       )}
@@ -105,10 +103,10 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
 type Drag =
   | { kind: 'pan'; x: number; y: number }
   | { kind: 'window'; x: number; y: number; start: [number, number] }
-  | { kind: 'region'; x: number; y: number; handle: Handle; start: Prescription; locked: Region | undefined }
+  | { kind: 'region'; x: number; y: number; handle: Handle; start: Region }
 
-const CURSORS: Record<string, string> = { move: 'move', left: 'ew-resize', right: 'ew-resize', top: 'ns-resize', bottom: 'ns-resize', 'left,top': 'nwse-resize', 'bottom,right': 'nwse-resize', 'right,top': 'nesw-resize', 'bottom,left': 'nesw-resize' }
-const cursorOf = (handle: Handle | undefined) => (handle === undefined ? 'default' : handle === 'move' ? 'move' : CURSORS[Object.keys(handle).toSorted().join(',')] ?? 'default')
+const CURSORS: Record<string, string> = { left: 'ew-resize', right: 'ew-resize', top: 'ns-resize', bottom: 'ns-resize', 'left,top': 'nwse-resize', 'bottom,right': 'nwse-resize', 'right,top': 'nesw-resize', 'bottom,left': 'nesw-resize' }
+const cursorOf = (handle: Handle | undefined) => (handle === undefined ? 'default' : CURSORS[Object.keys(handle).toSorted().join(',')] ?? 'default')
 
 function pixelOf(event: React.PointerEvent): { x: number; y: number } {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -202,12 +200,11 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
 
     // The planned region and its slices.
     if (plan !== undefined) {
-      const p = plan.prescription
       const region = plan.region
       const a = toPixel(layout, [region.min[u], region.max[v]])
       const b = toPixel(layout, [region.max[u], region.min[v]])
       const crosses = displayed >= region.min[normal] && displayed <= region.max[normal]
-      const pNormal = SLICE_ORIENTATIONS[p.orientation].normal
+      const pNormal = SLICE_ORIENTATIONS[plan.orientation].normal
       g.strokeStyle = palette.accent
       g.lineWidth = 1.5
       g.setLineDash(crosses ? [] : [5, 4])
@@ -234,7 +231,13 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
       }
       g.globalAlpha = 1
       g.fillStyle = palette.accent
-      for (const corner of [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }]) g.fillRect(corner.x - 3, corner.y - 3, 6, 6)
+      // Side views have only two active handles, at the ends of the in-plane dimension.
+      const midX = (a.x + b.x) / 2
+      const midY = (a.y + b.y) / 2
+      const handles = pNormal === u ? [{ x: midX, y: a.y }, { x: midX, y: b.y }]
+        : pNormal === v ? [{ x: a.x, y: midY }, { x: b.x, y: midY }]
+          : [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }]
+      for (const h of handles) g.fillRect(h.x - 3, h.y - 3, 6, 6)
     }
 
     // Orientation letters at the edges.
@@ -285,9 +288,9 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
               return
             }
             if (e.button !== 0) return
-            const handle = plan === undefined ? undefined : hitRegion(layout, plan.region, pixel)
+            const handle = plan === undefined ? undefined : hitRegion(layout, plan.region, pixel, plan.orientation)
             if (plan !== undefined && handle !== undefined) {
-              drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.prescription, locked: guides.centre ? plan.region : undefined }
+              drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.region }
             }
           }}
           onPointerMove={(e) => {
@@ -295,12 +298,16 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
             const pixel = pixelOf(e)
             const current = drag.current
             if (current === null) {
-              setHover(cursorOf(plan === undefined ? undefined : hitRegion(layout, plan.region, pixel)))
+              setHover(cursorOf(plan === undefined ? undefined : hitRegion(layout, plan.region, pixel, plan.orientation)))
               return
             }
             if (current.kind === 'pan') setPan({ x: pixel.x - current.x, y: pixel.y - current.y })
             else if (current.kind === 'window') onWindow(dragWindow(current.start, range, pixel.x - current.x, pixel.y - current.y))
-            else if (plan !== undefined) plan.onChange(dragPrescription(current.start, orientation, current.handle, [(pixel.x - current.x) / layout.scale, (current.y - pixel.y) / layout.scale], plan.bounds, current.locked))
+            else if (plan !== undefined) {
+              const du = current.handle.left || current.handle.right ? (pixel.x - current.x) / layout.scale : 0
+              const dv = current.handle.top || current.handle.bottom ? (current.y - pixel.y) / layout.scale : 0
+              if (du || dv) plan.onFov(dragFov(current.start, orientation, current.handle, [du, dv]))
+            }
           }}
           onPointerUp={(e) => {
             drag.current = null
