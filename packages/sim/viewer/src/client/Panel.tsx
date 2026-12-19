@@ -338,9 +338,11 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
       volume={scout.volume} palette={palette} planes={planes} onPlanes={next => { store.setPlanes(scout.scout.resultKey, next) }}
       window={window ?? range} onWindow={setWindow} range={range}
       label={`Plan the slices on ${phantom}`}
-      plan={{ orientation: prescription.orientation, region, positions, onFov: side => {
-        store.setFov(Math.min(side, Math.max(mmOf(info.fov[u]), mmOf(info.fov[v]))))
-      } }}
+      plan={{
+        orientation: prescription.orientation, region, positions,
+        onPosition: slice => { store.setPick({ slice }) },
+        onFov: side => { store.setFov(Math.min(side, Math.max(mmOf(info.fov[u]), mmOf(info.fov[v])))) },
+      }}
       info={(
         <>
           <div className={styles.planSummary} data-pulseos-sim-prescription={applied}>{applied}</div>

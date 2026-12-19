@@ -19,6 +19,7 @@ export interface Plan {
   orientation: SliceOrientation
   region: Region
   positions: number[]
+  onPosition(mm: number): void
   onFov(side: number): void
 }
 
@@ -72,7 +73,7 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
           <input type="checkbox" checked={guides.lines} onChange={e => { onGuides({ ...guides, lines: e.target.checked }) }} />
           Reference lines (0 mm)
         </label>
-        <label title={plan ? 'Mark the planned slice center' : 'Mark the center of the selected slice'}>
+        <label title={plan ? 'Drag the target in a side view to position the planned slice' : 'Mark the center of the selected slice'}>
           <input type="checkbox" checked={guides.centre} onChange={e => { onGuides({ ...guides, centre: e.target.checked }) }} />
           Slice center
         </label>
@@ -93,6 +94,7 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
           <div className={styles.hint}>
             Scroll to change slices in one pane · Ctrl/⌘ + scroll to zoom · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
             {plan === undefined ? '' : ' · drag a handle to resize the centered FOV'}
+            {plan && guides.centre && ' · drag the white target in a side view to position the slice'}
           </div>
         </div>
       )}
@@ -103,6 +105,7 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, planes, o
 type Drag =
   | { kind: 'pan'; x: number; y: number }
   | { kind: 'window'; x: number; y: number; start: [number, number] }
+  | { kind: 'slice'; x: number; y: number; start: number }
   | { kind: 'region'; x: number; y: number; handle: Handle; start: Region }
 
 const CURSORS: Record<string, string> = { left: 'ew-resize', right: 'ew-resize', top: 'ns-resize', bottom: 'ns-resize', 'left,top': 'nwse-resize', 'bottom,right': 'nwse-resize', 'right,top': 'nesw-resize', 'bottom,left': 'nesw-resize' }
@@ -159,6 +162,13 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
   const index = voxelIndex(volume, normal, planes[normal])
   const within = inside(volume, normal, planes[normal])
   const displayed = within ? voxelCentre(volume, normal, index) : planes[normal]
+  // Only side views show the slice-selection axis. Use the same projection as the white target.
+  const sliceAxis = plan === undefined ? undefined : SLICE_ORIENTATIONS[plan.orientation].normal
+  const hitsCentre = (pixel: { x: number; y: number }) => {
+    if (!layout || !guides.centre || sliceAxis === undefined || sliceAxis === normal) return false
+    const target = toPixel(layout, [centre[u], centre[v]])
+    return Math.hypot(pixel.x - target.x, pixel.y - target.y) <= 10
+  }
   useEffect(() => {
     const element = canvas.current
     if (element === null || layout === null) return
@@ -288,6 +298,10 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
               return
             }
             if (e.button !== 0) return
+            if (sliceAxis !== undefined && hitsCentre(pixel)) {
+              drag.current = { kind: 'slice', ...pixel, start: centre[sliceAxis] }
+              return
+            }
             const handle = plan === undefined ? undefined : hitRegion(layout, plan.region, pixel, plan.orientation)
             if (plan !== undefined && handle !== undefined) {
               drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.region }
@@ -298,12 +312,19 @@ function Pane({ orientation, volume, palette, centre, guides, planes, onPlanes, 
             const pixel = pixelOf(e)
             const current = drag.current
             if (current === null) {
-              setHover(cursorOf(plan === undefined ? undefined : hitRegion(layout, plan.region, pixel, plan.orientation)))
+              if (hitsCentre(pixel)) setHover(sliceAxis === u ? 'ew-resize' : 'ns-resize')
+              else setHover(cursorOf(plan === undefined ? undefined : hitRegion(layout, plan.region, pixel, plan.orientation)))
               return
             }
             if (current.kind === 'pan') setPan({ x: pixel.x - current.x, y: pixel.y - current.y })
             else if (current.kind === 'window') onWindow(dragWindow(current.start, range, pixel.x - current.x, pixel.y - current.y))
-            else if (plan !== undefined) {
+            else if (current.kind === 'slice') {
+              if (!plan || sliceAxis === undefined || sliceAxis === normal || !guides.centre) return
+              const delta = sliceAxis === u ? pixel.x - current.x : current.y - pixel.y
+              const sliceIndex = voxelIndex(volume, sliceAxis, current.start + delta / layout.scale)
+              const mm = voxelCentre(volume, sliceAxis, sliceIndex)
+              if (mm !== centre[sliceAxis]) plan.onPosition(Number(mm.toFixed(3)))
+            } else if (plan !== undefined) {
               const du = current.handle.left || current.handle.right ? (pixel.x - current.x) / layout.scale : 0
               const dv = current.handle.top || current.handle.bottom ? (current.y - pixel.y) / layout.scale : 0
               if (du || dv) plan.onFov(dragFov(current.start, orientation, current.handle, [du, dv]))

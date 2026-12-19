@@ -408,7 +408,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await shot('12b-coronal')
   }, 90_000)
 
-  it('resizes only the centered FOV and keeps the planned slice fixed', async () => {
+  it('moves the planned slice only by its side-view marker and resizes the FOV independently', async () => {
     await panel().getByRole('combobox', { name: 'Slice orientation' }).selectOption('axial')
     await panel().getByRole('spinbutton', { name: 'Slice position (mm)' }).fill('')
     await panel().getByRole('tab', { name: 'Plan' }).click()
@@ -486,7 +486,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     // The coronal view displays z vertically. Pulling the slab face must do nothing.
     const side = (await ortho.locator('[data-pulseos-sim-pane="coronal"] canvas').boundingBox())!
     const sideScale = Math.min(side.width / 200, side.height / 80)
-    await page.mouse.move(side.x + side.width / 2, side.y + side.height / 2 - 20 * sideScale)
+    await page.mouse.move(side.x + side.width / 2 + 30 * sideScale, side.y + side.height / 2 - 20 * sideScale)
     await page.mouse.down()
     await page.mouse.move(side.x + side.width / 2, side.y + side.height / 2 + 35 * sideScale, { steps: 3 })
     await page.mouse.up()
@@ -509,17 +509,34 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await shot('12c-plan')
     await centre.uncheck()
     expect(await markers.count()).toBe(0)
+    const dragTarget = async (dy: number) => {
+      const x = side.x + side.width / 2
+      const y = side.y + side.height / 2 - 10 * sideScale
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 25 * sideScale, y + dy * sideScale, { steps: 4 })
+      await page.mouse.up()
+    }
+    await dragTarget(20)
+    expect(await summary.textContent()).toBe(initialPlan)
     await lines.check()
     expect(await references.count()).toBe(6)
     expect(await markers.count()).toBe(0)
     await centre.check()
     expect(await markers.count()).toBe(3)
+    // A diagonal drag in the coronal pane can change only the planned z position.
+    await dragTarget(20)
+    const movedPlan = 'axial · -10 mm · FOV 100 × 100 mm'
+    await expect.poll(() => summary.textContent()).toBe(movedPlan)
+    expect(await panel().getByRole('spinbutton', { name: 'Slice position (mm)' }).inputValue()).toBe('-10')
+    expect(await displayed()).toEqual(before)
     const sent = page.waitForRequest(request => request.url().includes('/api/pulseos.sim.run'))
     await panel().getByRole('button', { name: /Simulate/ }).first().click()
     const query = new URL((await sent).url()).searchParams
     expect(query.get('fov')).toBe('100')
-    expect(['slice', 'slices', 'spacing', 'offset'].filter(key => query.has(key))).toEqual([])
-    await expect.poll(() => panel().locator('[data-pulseos-sim-slice]').textContent(), { timeout: 30_000 }).toBe(initialPlan)
+    expect(query.get('slice')).toBe('-10')
+    expect(['slices', 'spacing', 'offset'].filter(key => query.has(key))).toEqual([])
+    await expect.poll(() => panel().locator('[data-pulseos-sim-slice]').textContent(), { timeout: 30_000 }).toBe(movedPlan)
   }, 90_000)
 
   it('still browses a stack produced outside the single-slice planner', async () => {
