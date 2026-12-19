@@ -299,6 +299,36 @@ export function hitRegion(layout: PaneLayout, region: Region, pixel: { x: number
   return Object.keys(edges).length > 0 ? edges : 'move'
 }
 
+/** Mirror a dragged face about the displayed (voxel-snapped) centre. Only touch the dragged axes. */
+function resizeCentred(p: Prescription, pane: SliceOrientation, handle: Exclude<Handle, 'move'>, delta: [number, number], bounds: Region, box: Region): Prescription {
+  const { normal, inPlane } = SLICE_ORIENTATIONS[p.orientation]
+  const [u, v] = SLICE_ORIENTATIONS[pane].inPlane
+  const next: Prescription = { ...p, fov: [...p.fov], offset: [...p.offset] }
+  const resize = (axis: PhantomAxis, outward: number) => {
+    const centre = (box.min[axis] + box.max[axis]) / 2
+    const room = Math.min(centre - bounds.min[axis], bounds.max[axis] - centre)
+    if (axis !== normal) {
+      const i = axis === inPlane[0] ? 0 : 1
+      next.offset[i] = centre
+      next.fov[i] = Math.max(1, 2 * Math.min(room, box.max[axis] - centre + outward))
+    } else if (p.spacing > 0) {
+      // Add/remove pairs. With fractional spacing, skip counts whose snapped endpoints would shift the target.
+      const wanted = p.slices + 2 * Math.round(outward / p.spacing)
+      const n = Math.round((bounds.max[axis] - bounds.min[axis]) / p.thickness)
+      const snap = (mm: number) => (slabIndex(n, p.thickness, mm) + 0.5 - n / 2) * p.thickness
+      for (let count = p.slices % 2 || 2; count <= MAX_SLICES; count += 2) {
+        const half = (count - 1) * p.spacing / 2
+        if (p.position - half < bounds.min[axis] || p.position + half >= bounds.max[axis]) break
+        if (Math.abs((snap(p.position - half) + snap(p.position + half)) / 2 - centre) > 1e-6) continue
+        if (Math.abs(count - wanted) < Math.abs(next.slices - wanted)) next.slices = count
+      }
+    }
+  }
+  if (handle.left || handle.right) resize(u, handle.left ? -delta[0] : delta[0])
+  if (handle.bottom || handle.top) resize(v, handle.bottom ? -delta[1] : delta[1])
+  return next
+}
+
 /**
  * The prescription after dragging a handle of its region in a pane by a world distance. Moving shifts the region;
  * an in-plane edge of the prescription resizes the fov (keeping the opposite edge); an edge along its normal adds or
@@ -308,9 +338,11 @@ export function hitRegion(layout: PaneLayout, region: Region, pixel: { x: number
  * @param handle - what was grabbed.
  * @param delta - world `[du, dv]` of the drag in the pane's axes.
  * @param bounds - the phantom's box.
+ * @param locked - displayed region at drag start when the group centre is visible.
  * @returns the new prescription.
  */
-export function dragPrescription(p: Prescription, pane: SliceOrientation, handle: Handle, delta: [number, number], bounds: Region): Prescription {
+export function dragPrescription(p: Prescription, pane: SliceOrientation, handle: Handle, delta: [number, number], bounds: Region, locked?: Region): Prescription {
+  if (locked && handle !== 'move') return resizeCentred(p, pane, handle, delta, bounds, locked)
   const { normal, inPlane } = SLICE_ORIENTATIONS[p.orientation]
   const { inPlane: [pu, pv] } = SLICE_ORIENTATIONS[pane]
   const region = regionOf(p)

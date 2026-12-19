@@ -1,6 +1,6 @@
 /**
  * Three linked orthogonal panes over a volume, in the manner of 3D Slicer and ITK-SNAP: axial, sagittal and coronal
- * planes through one crosshair, plus an info pane. Click or drag to move the crosshair, scroll to step through a
+ * planes through one cursor, plus an info pane. Click or drag to move the cursor, scroll to step through a
  * pane's slices, right-drag for window/level, double-click a pane's title to enlarge it. With a plan, the
  * prescribed region is drawn in every pane and can be moved (drag inside) or resized (drag an edge).
  */
@@ -12,9 +12,10 @@ import {
   voxelCentre, voxelIndex, windowed, type Handle, type PaneLayout, type Point3, type Prescription, type Region, type Volume,
 } from './ortho.ts'
 import type { SliceGuides } from './store.ts'
+import { useZoom } from './useZoom.ts'
 import styles from './panel.module.css'
 
-/** Pane colours of 3D Slicer: a crosshair line takes the colour of the pane whose plane it is. */
+/** The fixed zero plane for each axis takes its pane colour. */
 export const PANE_COLOURS: Record<SliceOrientation, string> = { axial: '#e5484d', sagittal: '#e2b714', coronal: '#30a46c' }
 /** Pane order in the grid: axial top left, sagittal top right, coronal bottom left; the info pane fills the last cell. */
 const PANES: SliceOrientation[] = ['axial', 'sagittal', 'coronal']
@@ -81,13 +82,13 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, o
   return (
     <div className={`${styles.ortho} ${maximized === null ? '' : styles.orthoSingle}`} role="group" aria-label={label} data-pulseos-sim-ortho="">
       <div className={styles.guides} role="group" aria-label="Slice guides">
-        <label title="Show the intersections with the other two planes">
+        <label title="Fixed axes through the phantom origin (0 mm)">
           <input type="checkbox" checked={guides.lines} onChange={e => { onGuides({ ...guides, lines: e.target.checked }) }} />
-          Reference lines
+          Reference lines (0 mm)
         </label>
-        <label title={plan ? 'Mark the center of the planned slice group' : 'Mark the center of the selected slice'}>
+        <label title={plan ? 'Mark the slice group center and resize symmetrically around it' : 'Mark the center of the selected slice'}>
           <input type="checkbox" checked={guides.centre} onChange={e => { onGuides({ ...guides, centre: e.target.checked }) }} />
-          Slice center
+          {plan ? 'Slice center · symmetric resize' : 'Slice center'}
         </label>
         {guides.centre && <span className={styles.mono}>x {signed(centre[0])} · y {signed(centre[1])} · z {signed(centre[2])} mm</span>}
       </div>
@@ -108,7 +109,7 @@ export function OrthoView({ volume, palette, centre, guides, onGuides, cursor, o
           </div>
           {info}
           <div className={styles.hint}>
-            Click to position the crosshair · scroll through slices · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
+            Click to position the cursor · scroll through slices · Ctrl/⌘ + scroll to zoom · right-drag for window/level · Shift-drag to pan · double-click a title to enlarge
             {plan === undefined ? '' : ' · drag the box to move it, its edges to resize (edges along the slice normal add slices)'}
           </div>
         </div>
@@ -121,7 +122,7 @@ type Drag =
   | { kind: 'cursor' }
   | { kind: 'pan'; x: number; y: number }
   | { kind: 'window'; x: number; y: number; start: [number, number] }
-  | { kind: 'region'; x: number; y: number; handle: Handle; start: Prescription }
+  | { kind: 'region'; x: number; y: number; handle: Handle; start: Prescription; locked: Region | undefined }
 
 const CURSORS: Record<string, string> = { move: 'move', left: 'ew-resize', right: 'ew-resize', top: 'ns-resize', bottom: 'ns-resize', 'left,top': 'nwse-resize', 'bottom,right': 'nwse-resize', 'right,top': 'nesw-resize', 'bottom,left': 'nesw-resize' }
 const cursorOf = (handle: Handle | undefined) => (handle === undefined ? 'crosshair' : handle === 'move' ? 'move' : CURSORS[Object.keys(handle).toSorted().join(',')] ?? 'crosshair')
@@ -134,7 +135,8 @@ function pixelOf(event: React.PointerEvent): { x: number; y: number } {
 /** Project both guides through the same pan and zoom as the image. Keep the target hollow and fixed in screen pixels. */
 function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 'centre' | 'guides'> & { layout: PaneLayout }) {
   const { inPlane: [u, v] } = SLICE_ORIENTATIONS[layout.orientation]
-  const at = toPixel(layout, [cursor[u], cursor[v]])
+  const at = toPixel(layout, [0, 0])
+  const point = toPixel(layout, [cursor[u], cursor[v]])
   const target = toPixel(layout, [centre[u], centre[v]])
   const colour = (axis: number) => PANE_COLOURS[PANES.find(o => SLICE_ORIENTATIONS[o].normal === axis)!]
   const reticle = 'M-6 0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0 M-11 0h8 M3 0h8 M0 -11v8 M0 3v8'
@@ -142,8 +144,9 @@ function Guides({ layout, cursor, centre, guides }: Pick<OrthoProps, 'cursor' | 
     <svg className={styles.guideOverlay} width="100%" height="100%" aria-hidden="true" fill="none">
       {guides.lines && (
         <g opacity="0.85">
-          <line x1={at.x} x2={at.x} y1={layout.y0} y2={layout.y0 + layout.height} stroke={colour(u)} />
-          <line y1={at.y} y2={at.y} x1={layout.x0} x2={layout.x0 + layout.width} stroke={colour(v)} />
+          {layout.uRange[0] <= 0 && layout.uRange[1] >= 0 && <line x1={at.x} x2={at.x} y1={layout.y0} y2={layout.y0 + layout.height} stroke={colour(u)} />}
+          {layout.vRange[0] <= 0 && layout.vRange[1] >= 0 && <line y1={at.y} y2={at.y} x1={layout.x0} x2={layout.x0 + layout.width} stroke={colour(v)} />}
+          <circle cx={point.x} cy={point.y} r="2" stroke="#000" fill="#fff" />
         </g>
       )}
       {guides.centre && (
@@ -166,8 +169,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
   const [box, size] = useSize<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | null>(null)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const { zoom, pan, setPan, scale, reset } = useZoom(canvas, direction => { onCursor(stepNormal(volume, orientation, cursor, direction)) })
   const [hover, setHover] = useState<string>('crosshair')
   const { normal, inPlane: [u, v] } = SLICE_ORIENTATIONS[orientation]
   const layout: PaneLayout | null = size.width > 0 && size.height > 0 ? paneLayout(volume, orientation, size, zoom) : null
@@ -177,22 +179,6 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
   }
   const index = voxelIndex(volume, normal, cursor[normal])
   const within = inside(volume, normal, cursor[normal])
-  // The latest props for the native wheel listener.
-  const latest = useRef({ volume, cursor, onCursor })
-  latest.current = { volume, cursor, onCursor }
-
-  useEffect(() => {
-    const element = canvas.current
-    if (element === null) return
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const { volume: vol, cursor: at, onCursor: move } = latest.current
-      move(stepNormal(vol, orientation, at, event.deltaY > 0 ? -1 : 1))
-    }
-    element.addEventListener('wheel', onWheel, { passive: false })
-    return () => { element.removeEventListener('wheel', onWheel) }
-  }, [orientation])
-
   useEffect(() => {
     const element = canvas.current
     if (element === null || layout === null) return
@@ -296,17 +282,17 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
         <span className={styles.spacer} />
         <span className={styles.paneZoom} onDoubleClick={(e) => { e.stopPropagation() }}>
           <button type="button" className={styles.iconButton} disabled={zoom === 1} aria-label={`Zoom out ${orientation}`}
-            onClick={() => { setZoom(zoom / 2); setPan({ x: pan.x / 2, y: pan.y / 2 }) }}>−</button>
+            onClick={() => { scale(0.5) }}>−</button>
           <button type="button" className={styles.iconButton} aria-label={`Fit ${orientation}`} title="Fit and centre"
-            onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}>{zoom}×</button>
+            onClick={reset}>{Number(zoom.toFixed(2))}×</button>
           <button type="button" className={styles.iconButton} disabled={zoom >= 8} aria-label={`Zoom in ${orientation}`}
-            onClick={() => { setZoom(zoom * 2); setPan({ x: pan.x * 2, y: pan.y * 2 }) }}>+</button>
+            onClick={() => { scale(2) }}>+</button>
         </span>
         <button type="button" className={styles.iconButton} aria-label={maximized ? `Restore the ${orientation} pane` : `Enlarge the ${orientation} pane`} onClick={onToggle}>{maximized ? '⊟' : '⊞'}</button>
       </div>
       <div className={styles.orthoCanvas} ref={box}>
         <canvas
-          ref={canvas} role="img" aria-label={`${orientation} plane, ${AXIS_NAMES[normal]} ${signed(cursor[normal])} mm`} style={{ cursor: hover }}
+          ref={canvas} role="img" aria-label={`${orientation} plane, ${AXIS_NAMES[normal]} ${signed(cursor[normal])} mm`} style={{ cursor: hover }} title="Ctrl/⌘ + scroll to zoom · scroll through slices"
           onContextMenu={(e) => { e.preventDefault() }}
           onPointerDown={(e) => {
             if (layout === null) return
@@ -324,7 +310,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
             if (e.button !== 0) return
             const handle = plan === undefined ? undefined : hitRegion(layout, plan.region, pixel)
             if (plan !== undefined && handle !== undefined) {
-              drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.prescription }
+              drag.current = { kind: 'region', x: pixel.x, y: pixel.y, handle, start: plan.prescription, locked: guides.centre ? plan.region : undefined }
               return
             }
             drag.current = { kind: 'cursor' }
@@ -341,7 +327,7 @@ function Pane({ orientation, volume, palette, centre, guides, cursor, onCursor, 
             if (current.kind === 'pan') setPan({ x: pixel.x - current.x, y: pixel.y - current.y })
             else if (current.kind === 'cursor') onCursor(clampToVolume(pointAt(layout, pixel, cursor)))
             else if (current.kind === 'window') onWindow(dragWindow(current.start, range, pixel.x - current.x, pixel.y - current.y))
-            else if (plan !== undefined) plan.onChange(dragPrescription(current.start, orientation, current.handle, [(pixel.x - current.x) / layout.scale, (current.y - pixel.y) / layout.scale], plan.bounds))
+            else if (plan !== undefined) plan.onChange(dragPrescription(current.start, orientation, current.handle, [(pixel.x - current.x) / layout.scale, (current.y - pixel.y) / layout.scale], plan.bounds, current.locked))
           }}
           onPointerUp={(e) => {
             const current = drag.current

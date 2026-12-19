@@ -8,6 +8,7 @@ import { autoWindow, dragWindow, nearestPlane, previewSlabs, stackCursor, stackV
 import { OrthoView } from './OrthoView.tsx'
 import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, picksOf, poolsText, prescriptionOf, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
+import { useZoom } from './useZoom.ts'
 import styles from './panel.module.css'
 
 /** Actions the page needs from the host page. */
@@ -382,7 +383,7 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
           </label>
           <div>
             <button type="button" className={styles.plain} onClick={() => { store.setPick({ ...NO_SLICE, orientation: snap.pick.orientation }); store.setCursor(null) }}>Reset region</button>{' '}
-            <button type="button" className={styles.plain} title="Put the crosshair at the centre of the slices" onClick={() => { store.setCursor(null) }}>Centre crosshair</button>
+            <button type="button" className={styles.plain} title="Put the cursor at the centre of the slices" onClick={() => { store.setCursor(null) }}>Centre cursor</button>
           </div>
           <div className={styles.muted}>
             The box follows the phantom voxel grid. Each slab is {num(prescription.thickness)} mm thick ({['x', 'y', 'z'][normal]} voxel). A 3D sequence ignores the slices and is simulated on the whole phantom (bmc).
@@ -507,7 +508,7 @@ function ImageBody({ run, snap, store, palette, view, phase }: { run: ImageRunRe
         ? <SignalView run={run} store={store} palette={palette} slice={index} />
         : count > 1 && view === 'image'
           ? <StackView run={run} snap={snap} store={store} palette={palette} phase={phase} />
-          : <ImageView run={run} store={store} palette={palette} mode={view === 'kspace' ? 'log' : phase ? 'phase' : 'magnitude'} slice={index} />}
+          : <ImageView key={run.resultKey + view} guides={snap.guides} run={run} store={store} palette={palette} mode={view === 'kspace' ? 'log' : phase ? 'phase' : 'magnitude'} slice={index} />}
       {tissues.length > 0 && (
         <table className={styles.tissues} aria-label="Mean signal per tissue">
           <tbody>
@@ -797,17 +798,19 @@ function SpectrumView({ run, store, palette, curve, voxel }: { run: SpectrumRunR
   )
 }
 
-function ImageView({ run, store, palette, mode, slice = 0 }: { run: ImageRunRecord; store: SimStore; palette: Palette; mode: PixelMode; slice?: number }) {
+function ImageView({ guides, run, store, palette, mode, slice = 0 }: { guides: SimSnapshot['guides']; run: ImageRunRecord; store: SimStore; palette: Palette; mode: PixelMode; slice?: number }) {
   useSyncExternalStore(store.subscribe, () => store.getSnapshot().loaded, () => 0)
   const part = mode === 'log' ? 'kspace' : 'image'
   const stored = store.loadedPart(run.resultKey, part)
   const array = useMemo(() => (stored === undefined ? undefined : sliceOf(stored, slice)), [stored, slice])
   const [box, size] = useSize<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
+  const { zoom, pan, setPan, reset } = useZoom(canvas)
+  const origin = part === 'kspace' ? run.grid.kspaceOrigin : undefined
   const aspect = part === 'image' ? run.grid.fov[0] / run.grid.fov[1] : run.grid.nx / run.grid.ny
   const { width, height } = fitAspect({ width: size.width - 8, height: size.height - 8 }, aspect)
   const [window, setWindow] = useState<[number, number]>([0, 1])
-  const drag = useRef<{ x: number; y: number; start: [number, number] } | null>(null)
+  const drag = useRef<{ x: number; y: number; start?: [number, number] } | null>(null)
   useEffect(() => { setWindow([0, 1]) }, [run.resultKey, mode])
   useEffect(() => {
     const element = canvas.current
@@ -822,30 +825,59 @@ function ImageView({ run, store, palette, mode, slice = 0 }: { run: ImageRunReco
     bitmap.height = array.rows
     bitmap.getContext('2d')!.putImageData(new ImageData(pixels(array, mode, window) as Uint8ClampedArray<ArrayBuffer>, array.cols, array.rows), 0, 0)
     g.imageSmoothingEnabled = false
-    g.drawImage(bitmap, 0, 0, width, height)
-  }, [array, width, height, mode, palette, window])
+    const w = width * zoom
+    const h = height * zoom
+    const left = (width - w) / 2 + pan.x
+    const top = (height - h) / 2 + pan.y
+    g.drawImage(bitmap, left, top, w, h)
+    if (origin && guides.lines) {
+      // The stored indices address sample centres, with row zero at the top.
+      const x = left + (origin[0] + 0.5) * w / array.cols
+      const y = top + (origin[1] + 0.5) * h / array.rows
+      g.fillStyle = '#e2b714'
+      g.fillRect(x - 0.5, top, 1, h)
+      g.fillStyle = '#30a46c'
+      g.fillRect(left, y - 0.5, w, 1)
+    }
+  }, [array, width, height, mode, palette, window, zoom, pan, origin, guides.lines])
   const what = part === 'kspace' ? 'k-space (log magnitude)' : mode === 'phase' ? 'image phase' : 'image magnitude'
   return (
-    <div className={styles.canvasBox} ref={box}>
-      <canvas ref={canvas} role="img" aria-label={`Simulated ${what}, r${run.rev}, ${run.phantom}`} data-loaded={array === undefined ? 'false' : 'true'}
-        title="Right-drag for window/level"
-        onContextMenu={e => { e.preventDefault() }}
-        onPointerDown={e => {
-          if (e.button !== 2) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          drag.current = { x: e.clientX, y: e.clientY, start: window }
-        }}
-        onPointerMove={e => {
-          const d = drag.current
-          if (d) setWindow(dragWindow(d.start, [0, 1], e.clientX - d.x, e.clientY - d.y))
-        }}
-        onLostPointerCapture={() => { drag.current = null }}
-      />
-      {(window[0] !== 0 || window[1] !== 1) && (
-        <button type="button" className={styles.resetWindow} onClick={() => { setWindow([0, 1]) }}>Reset window</button>
-      )}
-      {array === undefined && <span className={styles.overlay}><span className={styles.spinner} /></span>}
-    </div>
+    <>
+      <div className={styles.mapControls}>
+        {part === 'kspace' && (origin
+          ? <label className={styles.chipBox}><input type="checkbox" checked={guides.lines} onChange={e => { store.setGuides({ ...guides, lines: e.target.checked }) }} />Reference lines (k = 0)</label>
+          : <span className={styles.muted}>No k-space origin recorded for this run</span>)}
+        <button type="button" className={styles.plain} onClick={reset}>Fit · {Number(zoom.toFixed(2))}×</button>
+        <span className={styles.muted}>Ctrl/⌘ + scroll to zoom · Shift-drag to pan</span>
+      </div>
+      <div className={styles.canvasBox} ref={box}>
+        <canvas ref={canvas} role="img" aria-label={`Simulated ${what}, r${run.rev}, ${run.phantom}`} data-loaded={array === undefined ? 'false' : 'true'}
+          title="Right-drag for window/level"
+          onContextMenu={e => { e.preventDefault() }}
+          onPointerDown={e => {
+            if (e.shiftKey && e.button === 0) {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              drag.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }
+              return
+            }
+            if (e.button !== 2) return
+            e.currentTarget.setPointerCapture(e.pointerId)
+            drag.current = { x: e.clientX, y: e.clientY, start: window }
+          }}
+          onPointerMove={e => {
+            const d = drag.current
+            if (!d) return
+            if (!d.start) setPan({ x: e.clientX - d.x, y: e.clientY - d.y })
+            else setWindow(dragWindow(d.start, [0, 1], e.clientX - d.x, e.clientY - d.y))
+          }}
+          onLostPointerCapture={() => { drag.current = null }}
+        />
+        {(window[0] !== 0 || window[1] !== 1) && (
+          <button type="button" className={styles.resetWindow} onClick={() => { setWindow([0, 1]) }}>Reset window</button>
+        )}
+        {array === undefined && <span className={styles.overlay}><span className={styles.spinner} /></span>}
+      </div>
+    </>
   )
 }
 

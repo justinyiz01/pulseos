@@ -97,6 +97,28 @@ describe('planned region', () => {
     expect(dragPrescription(base, 'axial', { left: true }, [500, 0], bounds).fov[0]).toBe(1)
   })
 
+  it('mirrors corners about the displayed crop, stopping at the nearer boundary', () => {
+    const p: Prescription = { ...base, offset: [80, -10] }
+    const box = regionOf({ ...p, offset: [50, -10] })
+    const smaller = dragPrescription(p, 'axial', { left: true, top: true }, [15, -10], bounds, box)
+    expect(smaller).toMatchObject({ offset: [50, -10], fov: [70, 40] })
+    const bigger = dragPrescription(smaller, 'axial', { right: true, bottom: true }, [500, -500], bounds, regionOf(smaller))
+    expect(bigger).toMatchObject({ offset: [50, -10], fov: [100, 180] })
+    expect(dragPrescription(base, 'axial', 'move', [10, 10], bounds, regionOf(base)).offset).toEqual([20, 10])
+  })
+
+  it('changes stack depth in pairs around the sampled centre, including even counts near a boundary', () => {
+    const scout: Volume = { ...volume, dims: [100, 100, 50], voxel: [2, 2, 2] }
+    const p = { ...base, slices: 4, position: 40, spacing: 2 }
+    const box = previewSlabs(p, scout).region
+    const wider = dragPrescription(p, 'coronal', { top: true }, [0, 100], bounds, box)
+    expect(wider).toMatchObject({ position: 40, slices: 10 })
+    const smaller = dragPrescription(p, 'sagittal', { bottom: true }, [0, 100], bounds, box)
+    expect(smaller).toMatchObject({ position: 40, slices: 2 })
+    const odd = { ...base, spacing: 2 }
+    expect(dragPrescription(odd, 'coronal', { bottom: true }, [0, -2], bounds, previewSlabs(odd, scout).region).slices).toBe(5)
+  })
+
   it('shows the sampled planes and even-sized crop, including a shifted edge', () => {
     const scout: Volume = { ...volume, dims: [12, 12, 4], voxel: [200 / 12, 200 / 12, 20] }
     const plan = { ...base, thickness: 20, spacing: 20, offset: [80, -25] as [number, number] }
