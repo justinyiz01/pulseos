@@ -9,7 +9,7 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 | Tool | Result |
 |---|---|
 | `engine_info` | Protocol, engine, versions (server, MRzero-Core, torch), device, GPU name, license. `engineVersion` names MRzero-Core and this server (for example `1.6.0+mrzero-mcp.0.2.0`), because it is part of the result cache key. |
-| `list_phantoms` | `brainweb-3d` and `brainweb-axial` (once prepared) and `tubes`, with content hashes |
+| `list_phantoms` | `brainweb-3d` and `brainweb-axial` (once prepared) plus `tubes` and `contrast-grid`, with content hashes |
 | `simulate(seqText, seqHash, phantom, resultKey, settings?, params?)` | Writes `image.c64`, `kspace.c64`, `signal.c64` (interleaved complex64) and `meta.json` to `<out>/<resultKey>/`; returns metadata, stats and timing |
 
 **Settings.** All optional:
@@ -31,7 +31,7 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 | `slices` | 1 | Number of slices, 1 to 64, centred on `slice`. Each is simulated on its own, so the time grows with the count. |
 | `spacing` | the voxel size along the normal | Distance in mm between slice centres (2 mm on `brainweb-3d`: contiguous slices). Each slab is the voxel holding its position, so a spacing below the voxel size repeats slabs. Every slice must lie inside the phantom. |
 
-These settings apply to 3D phantoms (`brainweb-3d`). The reply and `meta.json` then carry `slice: {orientation, position, thickness, fov}`, plus `offset` when the region is not centred and `slices`, `spacing` and `positions` (each slab's centre) for a stack: the position is the centre of the slab actually cut (mm from the phantom centre along the normal), the thickness is the voxel size along it, and `fov` is the in-plane extent (u, v) in mm. B0, B1 and the tissue maps are cut from the same voxels. A coronal or sagittal slice of `brainweb-3d` is not square (216 x 180 mm for coronal); the simulation grid follows the slab's own extents. A slice without tissue is an input error. `tubes` and `brainweb-axial` are already one slice: they ignore these settings and return no `slice`.
+These settings apply to 3D phantoms (`brainweb-3d`). The reply and `meta.json` then carry `slice: {orientation, position, thickness, fov}`, plus `offset` when the region is not centred and `slices`, `spacing` and `positions` (each slab's centre) for a stack: the position is the centre of the slab actually cut (mm from the phantom centre along the normal), the thickness is the voxel size along it, and `fov` is the in-plane extent (u, v) in mm. B0, B1 and the tissue maps are cut from the same voxels. A coronal or sagittal slice of `brainweb-3d` is not square (216 x 180 mm for coronal); the simulation grid follows the slab's own extents. A slice without tissue is an input error. `tubes`, `contrast-grid` and `brainweb-axial` are already one slice: they ignore these settings and return no `slice`.
 
 **Stacks.** With `slices` > 1 every array gains a leading slice axis, in order of increasing position: `signal` `[S, adc, samples]`, `kspace` and `image` `[S, ny, nx]`, and `grid.slices` is S. The tissue means and the peaks cover every slice; a slice of the stack without tissue is simulated as zero with a warning (all of them empty is an input error). Progress counts repetitions over all slices.
 
@@ -82,6 +82,7 @@ Cartesian data that is slightly off the grid (for example ramp sampling) is stil
 
 Phantoms:
 
+- **`contrast-grid`** has four synthetic vials at PD 1 with uniform B0 and B1. The default set varies T1 left to right and T2 top to bottom. See [Compare T1 and T2 contrast](../../README.md#compare-t1-and-t2-contrast). `tests/test_contrast.py` exports the gallery presets through the PulseOS build runner in a separate process and checks their reconstructed vial means on CPU.
 - **`tubes`**: six vials with distinct T1/T2 (fat-, WM-, GM- and CSF-like, long T2, short T2), 200 mm FOV, generated in code.
 - **`brainweb-axial`**: one 1 mm axial slice of BrainWeb subject 04 through the lateral ventricles. It uses the 3 T tissue values from MRzero's BrainWeb table and synthetic B0/B1 maps. `mrzero-mcp prepare-phantoms --phantoms <dir>` downloads it once (needs network). The Docker image bakes it into `/opt/phantoms` at build time, because the container runs without network. BrainWeb: https://brainweb.bic.mni.mcgill.ca/
 - **`brainweb-3d`** (the host's default phantom): the whole head of the same subject at 2 mm isotropic, 108 x 108 x 90 voxels, with 3D synthetic B0/B1 maps; prepared together with `brainweb-axial`. A 2D sequence is simulated on one 2 mm slice of it, chosen with the settings `slice`, `orientation` and `fov`; by default the axial slice in the middle of the brain. 3D sequences are still rejected, as on every phantom.

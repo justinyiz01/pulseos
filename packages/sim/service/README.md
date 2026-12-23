@@ -74,7 +74,7 @@ The stamp is written only after the step exits 0, so a failed or cancelled step 
 | `dataDir` | `<repo>/.pulseos-data` (results in `dataDir/sim`, logs in `dataDir/logs`) |
 | `engines` | `{ mrzero: {}, bmc: {} }`; see the engine defaults below |
 | `defaultEngine` / `defaultPhantom` | `mrzero` / `brainweb-3d` (an engine's own `defaultPhantom` wins) |
-| `defaultParams` | `{ brainweb-3d: brainweb-3t, bmc/brainweb-3d: brainweb-cest-3t, brainweb-axial: brainweb-3t, tubes: tubes-3t, voxel: WM_3T_default_7pool_bmsim }`: the set when a request names none, by `<engine>/<phantom>` first, then by phantom |
+| `defaultParams` | `{ brainweb-3d: brainweb-3t, bmc/brainweb-3d: brainweb-cest-3t, brainweb-axial: brainweb-3t, tubes: tubes-3t, contrast-grid: contrast-grid, voxel: WM_3T_default_7pool_bmsim }`: the set when a request names none, by `<engine>/<phantom>` first, then by phantom |
 | `libraryDir` | `profiles/sim-library`; upstream YAML is read from `<dataDir>/sim-library` |
 | `libraryBaseUrl` | `null`: the sync script's host, raw.githubusercontent.com |
 | `uv` | `uv`: the executable that sets up managed engines |

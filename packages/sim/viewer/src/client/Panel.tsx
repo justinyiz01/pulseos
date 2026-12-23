@@ -483,7 +483,8 @@ function stackIndex(run: ImageRunRecord, cursor: Point3 | null): number {
 
 function ImageBody({ run, snap, store, palette, view, phase }: { run: ImageRunRecord; snap: SimSnapshot; store: SimStore; palette: Palette; view: SimView; phase: boolean }) {
   const tissues = Object.entries(run.stats.tissueMeans).toSorted(([, a], [, b]) => b - a)
-  const top = tissues[0]?.[1] ?? 1
+  const top = tissues[0]?.[1] || 1
+  const params = run.tissueParams
   const count = run.grid.slices ?? 1
   const index = stackIndex(run, snap.cursor)
   return (
@@ -509,10 +510,19 @@ function ImageBody({ run, snap, store, palette, view, phase }: { run: ImageRunRe
           : <ImageView run={run} store={store} palette={palette} mode={view === 'kspace' ? 'log' : phase ? 'phase' : 'magnitude'} slice={index} />}
       {tissues.length > 0 && (
         <table className={styles.tissues} aria-label="Mean signal per tissue">
+          <thead>
+            <tr>
+              <th scope="col">Tissue</th>
+              {params && <th scope="col">T1/T2 (ms)</th>}
+              <th scope="col">Mean</th>
+              <th scope="col" colSpan={2}>Relative</th>
+            </tr>
+          </thead>
           <tbody>
             {tissues.map(([name, value]) => (
               <tr key={name}>
                 <th scope="row">{name}</th>
+                {params && <td className={styles.mono}>{params[name] ? `${num(params[name].t1 * 1000)}/${num(params[name].t2 * 1000)}` : '—'}</td>}
                 <td className={styles.mono}>{num(value)}</td>
                 <td className={styles.barCell}><span className={styles.tissueBar} style={{ width: `${Math.round(100 * value / top)}%` }} /></td>
                 <td className={`${styles.mono} ${styles.muted}`}>{(value / top).toFixed(2)}</td>

@@ -96,9 +96,24 @@ pnpm run test:sim:bmc  # pytest, sims/bmc-mcp (needs `uv sync --project sims/bmc
 
 Scanner limits live in `profiles/scanner/<id>.json`. The default is `generic` (3 T, 40 mT/m, 150 T/m/s). See [profiles/scanner/README.md](profiles/scanner/README.md) for fields and how to select another scanner.
 
+## Compare T1 and T2 contrast
+
+In **Start from template**, choose a spin echo below or use the existing spoiled GRE. In **Simulation**, select **mrzero**, click **Load phantoms** if needed, choose **T1/T2 contrast grid**, keep its default parameter set and press **Simulate**. The grid also works with other supported single-slice 2D Cartesian sequences.
+
+| Template | `seq_build` recipe | TR (ms) | TE (ms) | TI (ms) |
+|---|---|---:|---:|---:|
+| T1-weighted spin echo | `se2d` | 500 | 12 | off |
+| T2-weighted spin echo | `se2d_t2` | 4000 | 90 | off |
+| Mixed T1/T2 spin echo | `se2d_mixed` | 1000 | 60 | off |
+| Inversion recovery spin echo | `se2d_ir` | 4000 | 12 | 350 |
+
+The four vials have equal proton density. Compare left and right within a row to see the effect of T1 (500 and 1500 ms). Compare top and bottom within a column to see the effect of T2 (50 and 150 ms). The table reports the applied times and mean magnitude. For the inversion recovery preset, the left vials nearly vanish. Switch to BrainWeb to see the same timing on anatomy.
+
+All four presets build the editable `se2d` recipe. Use `seq_set_params` with times in **seconds** and `TI = 0` to turn off inversion. MRzero runs the exported RF pulses, gradients and ADC events with both relaxation maps. Each revision produces one contrast, with image, k-space and signal. Repeated acquisitions of the same phase-encode lines in one file remain unsupported.
+
 ## Simulation parameter library
 
-A simulation names a parameter set, a map from tissue to a pulseq-cest YAML entry in `profiles/sim-library/`. Engines read the same YAML, so one library serves MRzero and Bloch-McConnell engines. Entries from the upstream [pulseq-cest-library](https://github.com/kherz/pulseq-cest-library) are pinned by sidecar but not committed, because upstream has no license. The first simulation that needs them downloads them into `.pulseos-data/sim-library/` (`pnpm run sim-library:sync` does it ahead of time). The Simulation panel simulates the revision the Sequence tab shows, with the set picked in its params picker (default per phantom: `brainweb-3t`, `tubes-3t`); every run records the set it used. See [profiles/sim-library/README.md](profiles/sim-library/README.md).
+A simulation names a parameter set, a map from tissue to a pulseq-cest YAML entry in `profiles/sim-library/`. Engines read the same YAML, so one library serves MRzero and Bloch-McConnell engines. Entries from the upstream [pulseq-cest-library](https://github.com/kherz/pulseq-cest-library) are pinned by sidecar but not committed, because upstream has no license. The first simulation that needs them downloads them into `.pulseos-data/sim-library/` (`pnpm run sim-library:sync` does it ahead of time). The Simulation panel simulates the revision the Sequence tab shows, with the set picked in its params picker (default per phantom: `brainweb-3t`, `tubes-3t`, `contrast-grid`); every run records the set it used. See [profiles/sim-library/README.md](profiles/sim-library/README.md).
 
 ## License
 

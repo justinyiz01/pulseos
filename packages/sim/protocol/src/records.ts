@@ -1,7 +1,7 @@
 /**
  * Session records of the simulation service (DSH plugin records) and the `[[sim:...]]` reference.
  */
-import type { AppliedSlice, SimGrid, SimSettings, SimStats, SpectrumStats } from './contract.ts'
+import type { AppliedParams, AppliedSlice, SimGrid, SimSettings, SimStats, SpectrumStats } from './contract.ts'
 
 export const SIM_RUN_RECORD = 'plugin:pulseos/sim-run'
 export const SIM_FAILED_RECORD = 'plugin:pulseos/sim-failed'
@@ -49,7 +49,13 @@ interface RunCommon {
 }
 
 /** A finished imaging simulation. Records written before spectral engines existed have no `kind`. */
-export interface ImageRunRecord extends RunCommon { kind?: 'image'; grid: SimGrid; stats: SimStats }
+export interface ImageRunRecord extends RunCommon {
+  kind?: 'image'
+  grid: SimGrid
+  stats: SimStats
+  /** Water-pool values actually used, when reported by the engine. Times in seconds. */
+  tissueParams?: AppliedParams['tissues']
+}
 
 /** A finished spectral simulation (Z-spectrum). */
 export interface SpectrumRunRecord extends RunCommon { kind: 'spectrum'; spectrum: SpectrumStats }

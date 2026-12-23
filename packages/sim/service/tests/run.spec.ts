@@ -107,6 +107,7 @@ describe('parameter set of a run', () => {
   it('stores what the engine reported it applied next to the result', async () => {
     const stored = await succeeded({ phantom: 'tubes' })
     const { meta } = await sim.result(stored.resultKey)
+    expect(stored).toMatchObject({ tissueParams: { 'fat-like': { t1: 0.37, t2: 0.125, pd: 1 } } })
     expect(meta.params).toMatchObject({ set: 'tubes-3t', hash: stored.params!.hash, tissues: { 'fat-like': { entry: 'tubes-3t-fat-like', t1: 0.37, t2: 0.125, pd: 1 } } })
   })
 

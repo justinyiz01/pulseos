@@ -134,7 +134,9 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     const image = panel().locator('canvas[role="img"]')
     await expect.poll(() => image.getAttribute('data-loaded'), { timeout: 30_000 }).toBe('true')
     expect(await image.getAttribute('aria-label')).toBe('Simulated image magnitude, r1, tubes')
-    await expect.poll(() => panel().getByRole('table', { name: 'Mean signal per tissue' }).locator('tr').count(), { timeout: 10_000 }).toBe(6)
+    const means = panel().getByRole('table', { name: 'Mean signal per tissue' })
+    await expect.poll(() => means.locator('tbody tr').count(), { timeout: 10_000 }).toBe(6)
+    expect(await means.getByRole('row', { name: /fat-like/ }).textContent()).toContain('370/125')
     // Non-black pixels: the vials are drawn.
     const lit = await page.evaluate(`(() => {
       const c = document.querySelector('[data-pulseos-sim] canvas[role="img"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data

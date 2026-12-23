@@ -155,7 +155,7 @@ export class PulseSimService extends Service {
     defaultEngine: z.string().default('mrzero').description('Engine used when a request names none.'),
     defaultPhantom: z.string().default('brainweb-3d').description('Phantom used when a request names none and its engine sets no defaultPhantom.'),
     defaultParams: z.dict(z.string()).default({
-      'brainweb-3d': 'brainweb-3t', 'bmc/brainweb-3d': 'brainweb-cest-3t', 'brainweb-axial': 'brainweb-3t', tubes: 'tubes-3t', voxel: 'WM_3T_default_7pool_bmsim',
+      'brainweb-3d': 'brainweb-3t', 'bmc/brainweb-3d': 'brainweb-cest-3t', 'brainweb-axial': 'brainweb-3t', tubes: 'tubes-3t', 'contrast-grid': 'contrast-grid', voxel: 'WM_3T_default_7pool_bmsim',
     }).description('Parameter set used when a request names none, by `<engine>/<phantom>` and then by phantom.'),
     libraryDir: z.string().default(BUNDLED_LIBRARY_DIRECTORY).description('Parameter library directory (entries/ and sets/). Upstream YAML is read from dataDir/sim-library.'),
     timeoutMs: z.natural().min(1000).max(2_147_483_647).default(600_000).description('Wall-clock limit of one simulation.'),
@@ -618,7 +618,8 @@ type RunIdentity = Omit<SimRunRecord, 'kind' | 'grid' | 'stats' | 'spectrum' | '
 function runRecord(base: RunIdentity, reply: SimulateReply, cached: boolean): SimRunRecord {
   const ignoredPools = reply.params?.ignoredPools ?? 0
   const common = { ...base, ...(ignoredPools > 0 && base.params !== undefined ? { params: { ...base.params, ignoredPools } } : {}), cached, device: reply.device, timing: reply.timing, warnings: reply.warnings, ...(reply.slice === undefined ? {} : { slice: reply.slice }) }
-  return reply.kind === 'spectrum' ? { ...common, kind: 'spectrum', spectrum: reply.spectrum } : { ...common, grid: reply.grid, stats: reply.stats }
+  if (reply.kind === 'spectrum') return { ...common, kind: 'spectrum', spectrum: reply.spectrum }
+  return { ...common, grid: reply.grid, stats: reply.stats, ...(reply.params && { tissueParams: reply.params.tissues }) }
 }
 
 /** Inline YAML as the wire form: one entry for every tissue. */
