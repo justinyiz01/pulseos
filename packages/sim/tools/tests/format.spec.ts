@@ -1,6 +1,6 @@
 /** What the chat model reads about a run. */
 import { describe, expect, it } from 'vitest'
-import type { SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
+import type { ImageRunRecord, SimRunRecord, SpectrumRunRecord } from '@pulseos/sim-protocol'
 import { summarize } from '../src/format.ts'
 
 const run = (ignoredPools?: number) => ({
@@ -11,6 +11,13 @@ const run = (ignoredPools?: number) => ({
 }) as unknown as SimRunRecord
 
 describe('summarize', () => {
+  it('describes the reconstructed non-Cartesian volume independently of the ADC dimensions', () => {
+    const image = run() as ImageRunRecord
+    const grid = { ...image.grid, cartesian: false, nx: 24, ny: 20, nz: 8, fovZ: 0.08, adcCount: 128, samplesPerAdc: 16 }
+    const text = summarize({ ...image, grid }, { defaultEngine: 'mrzero' })
+    expect(text).toContain('24 x 20 x 8 volume, FOV 200 x 200 x 80 mm (non-Cartesian)')
+  })
+
   it('says how many MT/CEST pools the engine ignored and which engine simulates exchange', () => {
     expect(summarize(run(1), { defaultEngine: 'mrzero' })).toContain('1 MT/CEST pool ignored: the mrzero engine simulates the water pool only. Engine bmc simulates exchange.')
     expect(summarize(run(3), { defaultEngine: 'mrzero' })).toContain('3 MT/CEST pools ignored')

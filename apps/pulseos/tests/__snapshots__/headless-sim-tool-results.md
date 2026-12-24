@@ -11,7 +11,7 @@ Error: No simulation has run in this session yet. Call sim_run.
 ## sim_run
 Simulation [[sim:r1/tubes]]: r1 (gre2d) on phantom tubes with fake 1, cpu, 64 ms.
 Parameters: set tubes-3t; fat-like tubes-3t-fat-like (T1 0.37 s, T2 0.125 s, PD 1); wm-like tubes-3t-wm-like (T1 0.83 s, T2 0.075 s, PD 0.7); gm-like tubes-3t-gm-like (T1 1.56 s, T2 0.083 s, PD 0.8); long-T2 tubes-3t-long-T2 (T1 1.2 s, T2 0.3 s, PD 0.9); short-T2 tubes-3t-short-T2 (T1 1 s, T2 0.03 s, PD 0.9); csf-like tubes-3t-csf-like (T1 4.16 s, T2 1.65 s, PD 1). From pulseos, TUBES in sims/mrzero-mcp/src/mrzero_mcp/phantoms.py; its values equal….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r1: TE 4.2 ms, TR 10 ms, flip_angle 15 deg, Ny 64, Nx 64.
 Signal: peak 471; k-space centre line is ADC 32 (acquisition order), its peak 471.
 Image magnitude: max 1.36, mean 0.1, no noise added.
@@ -27,7 +27,7 @@ Timing check: OK (pypulseq check_timing found no errors).
 ## sim_run
 Simulation [[sim:r2/tubes]]: r2 (gre2d) on phantom tubes with fake 1, cpu, 64 ms.
 Parameters: set tubes-3t; fat-like tubes-3t-fat-like (T1 0.37 s, T2 0.125 s, PD 1); wm-like tubes-3t-wm-like (T1 0.83 s, T2 0.075 s, PD 0.7); gm-like tubes-3t-gm-like (T1 1.56 s, T2 0.083 s, PD 0.8); long-T2 tubes-3t-long-T2 (T1 1.2 s, T2 0.3 s, PD 0.9); short-T2 tubes-3t-short-T2 (T1 1 s, T2 0.03 s, PD 0.9); csf-like tubes-3t-csf-like (T1 4.16 s, T2 1.65 s, PD 1). From pulseos, TUBES in sims/mrzero-mcp/src/mrzero_mcp/phantoms.py; its values equal….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r2: TE 4.2 ms, TR 10 ms, flip_angle 30 deg, Ny 64, Nx 64.
 Signal: peak 362; k-space centre line is ADC 32 (acquisition order), its peak 362.
 Image magnitude: max 1.05, mean 0.1, no noise added.
@@ -38,7 +38,7 @@ Compared with r1 on the same phantom: fat-like 0.971 -> 0.747 (-23%), wm-like 0.
 ## sim_run
 Simulation [[sim:r1/tubes]]: r1 (gre2d) on phantom tubes with fake 1, cpu, from cache.
 Parameters: set tubes-3t; fat-like tubes-3t-fat-like (T1 0.37 s, T2 0.125 s, PD 1); wm-like tubes-3t-wm-like (T1 0.83 s, T2 0.075 s, PD 0.7); gm-like tubes-3t-gm-like (T1 1.56 s, T2 0.083 s, PD 0.8); long-T2 tubes-3t-long-T2 (T1 1.2 s, T2 0.3 s, PD 0.9); short-T2 tubes-3t-short-T2 (T1 1 s, T2 0.03 s, PD 0.9); csf-like tubes-3t-csf-like (T1 4.16 s, T2 1.65 s, PD 1). From pulseos, TUBES in sims/mrzero-mcp/src/mrzero_mcp/phantoms.py; its values equal….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r1: TE 4.2 ms, TR 10 ms, flip_angle 15 deg, Ny 64, Nx 64.
 Signal: peak 471; k-space centre line is ADC 32 (acquisition order), its peak 471.
 Image magnitude: max 1.36, mean 0.1, no noise added.
@@ -52,7 +52,7 @@ Error: the fake engine has no phantom "nope"; phantoms: tubes, brainweb-axial, b
 ## sim_summary
 Simulation [[sim:r2/tubes]]: r2 (gre2d) on phantom tubes with fake 1, cpu, 64 ms.
 Parameters: set tubes-3t; fat-like tubes-3t-fat-like (T1 0.37 s, T2 0.125 s, PD 1); wm-like tubes-3t-wm-like (T1 0.83 s, T2 0.075 s, PD 0.7); gm-like tubes-3t-gm-like (T1 1.56 s, T2 0.083 s, PD 0.8); long-T2 tubes-3t-long-T2 (T1 1.2 s, T2 0.3 s, PD 0.9); short-T2 tubes-3t-short-T2 (T1 1 s, T2 0.03 s, PD 0.9); csf-like tubes-3t-csf-like (T1 4.16 s, T2 1.65 s, PD 1). From pulseos, TUBES in sims/mrzero-mcp/src/mrzero_mcp/phantoms.py; its values equal….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r2: TE 4.2 ms, TR 10 ms, flip_angle 30 deg, Ny 64, Nx 64.
 Signal: peak 362; k-space centre line is ADC 32 (acquisition order), its peak 362.
 Image magnitude: max 1.05, mean 0.1, no noise added.
@@ -63,7 +63,7 @@ Compared with r1 on the same phantom: fat-like 0.971 -> 0.747 (-23%), wm-like 0.
 ## sim_run
 Simulation [[sim:r2/brainweb-axial]]: r2 (gre2d) on phantom brainweb-axial with fake 1, cpu, 64 ms.
 Parameters: set brainweb-3t-gm; gm/wm/csf/vessels/fat brainweb-3t-gm (T1 1.56 s, T2 0.083 s, PD 0.8). From pulseos, MRzero-Core 1.6.0, MRzeroCore/phantom/brainweb/brainweb_data.json: pr….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r2: TE 4.2 ms, TR 10 ms, flip_angle 30 deg, Ny 64, Nx 64.
 Signal: peak 380; k-space centre line is ADC 32 (acquisition order), its peak 380.
 Image magnitude: max 1.15, mean 0.1, no noise added.
@@ -76,7 +76,7 @@ Error: Simulation failed (input): Parameter entry "Wang_3T--GM_3T_001_bmsim" (se
 ## sim_summary
 Simulation [[sim:r1/tubes]]: r1 (gre2d) on phantom tubes with fake 1, cpu, from cache.
 Parameters: set tubes-3t; fat-like tubes-3t-fat-like (T1 0.37 s, T2 0.125 s, PD 1); wm-like tubes-3t-wm-like (T1 0.83 s, T2 0.075 s, PD 0.7); gm-like tubes-3t-gm-like (T1 1.56 s, T2 0.083 s, PD 0.8); long-T2 tubes-3t-long-T2 (T1 1.2 s, T2 0.3 s, PD 0.9); short-T2 tubes-3t-short-T2 (T1 1 s, T2 0.03 s, PD 0.9); csf-like tubes-3t-csf-like (T1 4.16 s, T2 1.65 s, PD 1). From pulseos, TUBES in sims/mrzero-mcp/src/mrzero_mcp/phantoms.py; its values equal….
-Acquisition: 64 x 64 samples, FOV 200 x 200 mm; 64 repetitions simulated on a 64^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).
+Acquisition: 64 x 64 image, FOV 200 x 200 mm. 64 repetitions starting from full magnetisation, in-plane simulation resolution 64².
 Sequence at r1: TE 4.2 ms, TR 10 ms, flip_angle 15 deg, Ny 64, Nx 64.
 Signal: peak 471; k-space centre line is ADC 32 (acquisition order), its peak 471.
 Image magnitude: max 1.36, mean 0.1, no noise added.
