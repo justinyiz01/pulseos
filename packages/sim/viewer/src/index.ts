@@ -62,10 +62,13 @@ export function apply(ctx: Context): void {
     const session = sessionOf(url)
     if (session instanceof Response) return session
     const state = sim.state(session)
+    const sequence = ctx.pulseSeq.active(session)
     const revisions = ctx.pulseSeq.state(session).revisions
-    const selected = url.searchParams.get('rev')
+    // A session event can arrive before the viewer has published the new sequence.
+    const selected = (url.searchParams.get('sequence') ?? sequence) === sequence ? url.searchParams.get('rev') : null
     const target = selected ? revisions.find(r => r.rev === Number(selected)) : revisions.at(-1)
     const body: SimPanelState = {
+      sequence,
       ...(target ? { route: { rev: target.rev, ...await sim.simulationRoute(target) } } : {}),
       runs: state.runs, lastFailure: state.lastFailure, jobs: sim.jobsOf(session), engines: sim.engines(), defaults: sim.defaults, paramSets: await sim.paramSets(),
       revisions: revisions.map(r => ({ rev: r.rev, seq: r.seq, cause: r.cause })),
@@ -88,6 +91,8 @@ export function apply(ctx: Context): void {
   route(SIM_RUN_PATH, async (url) => {
     const session = sessionOf(url)
     if (session instanceof Response) return session
+    const sequence = url.searchParams.get('sequence')
+    if (sequence !== null && sequence !== ctx.pulseSeq.active(session)) return problem(409, 'The active sequence changed. Check the simulation settings and try again.')
     const rev = url.searchParams.get('rev')
     let settings
     try {
@@ -97,6 +102,7 @@ export function apply(ctx: Context): void {
         const { runs, lastFailure } = sim.state(session)
         const record = lastFailure?.id === from ? lastFailure : runs.find(r => r.id === from)
         if (record?.engine !== DWI_ENGINE || record.engine !== url.searchParams.get('engine')) return problem(400, 'Unknown simulation settings for this engine')
+        if (record.sequence && record.sequence !== ctx.pulseSeq.active(session)) return problem(409, 'Switch back to the original sequence to reuse these settings.')
         settings = record.settings
       }
       const bValues = parseBValues(url.searchParams.get('bValues'))

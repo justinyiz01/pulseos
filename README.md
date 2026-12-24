@@ -98,7 +98,7 @@ Scanner limits live in `profiles/scanner/<id>.json`. The default is `generic` (3
 
 ## Choose the simulation automatically
 
-Leave **Engine** on **auto** or omit `engine` in `sim_run`. The panel follows the selected revision. A manual choice overrides that revision. Changing revisions clears the override and picks the appropriate phantom and parameter set.
+Leave **Engine** on **auto** or omit `engine` in `sim_run`. The panel follows the selected revision. A manual choice overrides that revision. Switching revisions or sequences clears the override and selects the appropriate phantom and parameter set, even when both sequences show the same revision number.
 
 | Pulseq `PulseOSTags` | Effect |
 |---|---|

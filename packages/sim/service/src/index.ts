@@ -17,7 +17,7 @@ import { z as zod } from 'zod'
 import { appendPluginRecord, pluginRecordOf, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { diffusionWeighting, type RevisionRecord } from '@pulseos/seq-protocol'
+import { diffusionWeighting, sequenceOf, type RevisionRecord } from '@pulseos/seq-protocol'
 import type {} from '@pulseos/seq-service'
 import { BUNDLED_LIBRARY_DIRECTORY, hashParams, listSets, loadLibrary, ParamSetError, resolveParams, type Library, type ParamSetInfo } from '@pulseos/sim-library'
 import {
@@ -495,7 +495,7 @@ export class PulseSimService extends Service {
     } else {
       const { request } = entry
       const failure: SimFailedRecord = {
-        id, rev: entry.revision.rev, engine: request.engine!, phantom: request.phantom!, settings: request.settings ?? {}, ...(request.params ? { params: request.params } : {}),
+        id, sequence: sequenceOf(entry.revision), rev: entry.revision.rev, engine: request.engine!, phantom: request.phantom!, settings: request.settings ?? {}, ...(request.params ? { params: request.params } : {}),
         author: request.author, cause: request.cause, error: outcome,
       }
       if (record) appendPluginRecord(entry.session, SIM_FAILED_RECORD, failure)
@@ -557,7 +557,7 @@ export class PulseSimService extends Service {
       const settings = canonicalSettings(request.settings ?? {})
       const key = sha256Hex(JSON.stringify({ protocol: SIM_PROTOCOL, seqHash, engine: live.info.engine, engineVersion: live.info.engineVersion, serverVersion: live.info.version, phantom: phantom.hash, params: params?.hash ?? null, settings }))
       const base = {
-        id, rev: revision.rev, seq: revision.seq, engine: job.engine, engineVersion: live.info.engineVersion, phantom: phantom.id, settings,
+        id, sequence: sequenceOf(revision), rev: revision.rev, seq: revision.seq, engine: job.engine, engineVersion: live.info.engineVersion, phantom: phantom.id, settings,
         ...(runParams === undefined ? {} : { params: runParams }),
         resultKey: `sha256:${key}`, seqHash, author: request.author, cause: request.cause,
         ...(request.routed === true ? { routed: 'diffusion' as const } : {}),

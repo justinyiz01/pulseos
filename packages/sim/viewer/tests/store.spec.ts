@@ -1,5 +1,6 @@
 /** The request the panel sends: the run route's query for the picks, and for a retry of a recorded run. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SimRunRecord } from '@pulseos/sim-protocol'
 import { NO_SLICE, picksOf, prescriptionOf, selectedEngine, SimStore, slicePicks } from '../src/client/store.ts'
 
 let posted: URL[]
@@ -12,19 +13,77 @@ beforeEach(() => {
       posted.push(new URL(input))
       return Promise.resolve(new Response(JSON.stringify({ id: 'j1' }), { status: 202 }))
     }
-    return Promise.resolve(new Response(JSON.stringify({ runs: [], lastFailure: null, jobs: [], engines: [], revisions: [], defaults: { engine: 'fake', phantom: 'brain-cest', params: {} }, paramSets: [] })))
+    return Promise.resolve(new Response(JSON.stringify({ sequence: 'main', runs: [], lastFailure: null, jobs: [], engines: [], revisions: [], defaults: { engine: 'fake', phantom: 'brain-cest', params: {} }, paramSets: [] })))
   })
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
+function viewer() {
+  let shown = { sequence: 'main', seq: 'scan', rev: 1 }
+  let notify: ((id: string) => void) | undefined
+  const channel = {
+    get: () => shown,
+    subscribe(listener: (id: string) => void) { notify = listener; return () => { notify = undefined } },
+  }
+  return {
+    store: new SimStore('s1', () => channel),
+    show(sequence: string, rev: number) { shown = { ...shown, sequence, rev }; notify?.('s1') },
+  }
+}
+
+const routed = (sequence: string, rev: number, engine: string) => new Response(JSON.stringify({
+  sequence, jobs: [], engines: [], runs: [], revisions: [{ rev }], defaults: { engine: 'mrzero' },
+  route: { rev, engine, volume: false },
+}))
+
 describe('simulate', () => {
+  it('drops pins and overrides when another sequence also shows r1', async () => {
+    const { store, show } = viewer()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    fetch.mockResolvedValueOnce(routed('main', 1, 'bmc'))
+    await store.refresh()
+    store.setPick({ rev: 1, engine: 'mrzero', phantom: 'tubes', params: 'tubes-3t', slice: 3 })
+    fetch.mockResolvedValueOnce(routed('other', 1, 'mrzero-dwi'))
+    show('other', 1)
+    await vi.waitFor(() => expect(selectedEngine(store.getSnapshot())).toBe('mrzero-dwi'))
+    expect(store.getSnapshot().pick).toMatchObject({ rev: null, engine: null, phantom: null, params: null, slice: null })
+    await store.simulate()
+    expect(Object.fromEntries(posted[0]!.searchParams)).toEqual({ sessionId: 's1', sequence: 'other', rev: '1' })
+    store.dispose()
+  })
+
+  it('loads the current route if the viewer moves during the initial request', async () => {
+    const { store, show } = viewer()
+    const stale = Promise.withResolvers<Response>()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    fetch.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(routed('main', 2, 'bmc'))
+    const pending = store.refresh()
+    show('main', 2)
+    stale.resolve(routed('main', 1, 'mrzero-dwi'))
+    await pending
+    await vi.waitFor(() => expect(selectedEngine(store.getSnapshot())).toBe('bmc'))
+    expect(new URL(String(fetch.mock.calls.at(-1)![0])).searchParams.get('rev')).toBe('2')
+    store.dispose()
+  })
+
+  it('does not send a pinned imaging route to a different viewer revision', async () => {
+    const store = new SimStore('s1')
+    store.setPick({ rev: 1 })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(routed('main', 1, 'mrzero'))
+    await store.refresh()
+    const run = { sequence: 'main', rev: 1, engine: 'mrzero', phantom: 'tubes', settings: { slice: 5 } } as SimRunRecord
+    await store.simulateViewerRevision(run, 2)
+    expect(Object.fromEntries(posted[0]!.searchParams)).toEqual({ sessionId: 's1', sequence: 'main', rev: '2' })
+    store.dispose()
+  })
+
   it('follows CEST, DWI and normal revisions, clearing manual overrides and stale slices', async () => {
     const store = new SimStore('s1')
     const fetch = vi.spyOn(globalThis, 'fetch')
     for (const [index, engine] of ['bmc', 'mrzero-dwi', 'mrzero'].entries()) {
       const rev = index + 1
       fetch.mockResolvedValueOnce(new Response(JSON.stringify({
-        jobs: [], engines: [], runs: [], revisions: [{ rev }], defaults: { engine: 'mrzero' },
+        sequence: 'main', jobs: [], engines: [], runs: [], revisions: [{ rev }], defaults: { engine: 'mrzero' },
         route: { rev, engine, volume: rev === 3 },
       })))
       await store.refresh()
@@ -34,7 +93,7 @@ describe('simulate', () => {
     }
     store.setPick({ slice: 2, slices: 3 })
     await store.simulate()
-    expect(Object.fromEntries(posted[0]!.searchParams)).toEqual({ sessionId: 's1' })
+    expect(Object.fromEntries(posted[0]!.searchParams)).toEqual({ sessionId: 's1', sequence: 'main' })
     store.dispose()
   })
 
@@ -46,7 +105,7 @@ describe('simulate', () => {
     const poll = store.refresh()
     const submitted = store.simulate()
     await Promise.resolve()
-    stale.resolve(new Response(JSON.stringify({ jobs: [], engines: [], runs: [], revisions: [] })))
+    stale.resolve(new Response(JSON.stringify({ sequence: 'main', jobs: [], engines: [], runs: [], revisions: [] })))
     await Promise.all([poll, submitted])
     expect(fetch.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET'])
     store.dispose()
@@ -78,7 +137,7 @@ describe('simulate', () => {
     await store.simulate({ rev: 2, phantom: 'brain-cest', ...slicePicks({ slice: -3, orientation: 'sagittal' }) })
     expect(Object.fromEntries(posted[0]!.searchParams)).toEqual({ sessionId: 's1', rev: '2', phantom: 'brain-cest', slice: '-3', orientation: 'sagittal' })
     await store.simulate({ ...slicePicks({}) })
-    expect([...posted[1]!.searchParams.keys()]).toEqual(['sessionId'])
+    expect([...posted[1]!.searchParams.keys()]).toEqual(['sessionId', 'sequence'])
   })
 
   it('goes back to the engine defaults when the picks are reset', async () => {

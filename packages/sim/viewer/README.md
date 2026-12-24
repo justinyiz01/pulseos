@@ -8,9 +8,9 @@ All routes go through the authenticated DSH connection.
 
 | Route | |
 |---|---|
-| `GET /api/pulseos.sim.state?sessionId=&rev=` | Runs, last failure, jobs with progress, engines with status and phantoms, defaults (including the default parameter set per phantom), revisions, and every parameter set (reread from disk; the page filters by phantom) |
+| `GET /api/pulseos.sim.state?sessionId=&sequence=&rev=` | Active sequence ID, route, runs, last failure, jobs with progress, engines with status and phantoms, defaults, revisions, and every parameter set. If the requested sequence is no longer active, the route follows the latest revision of the active sequence. |
 | `GET /api/pulseos.sim.result?key=&part=image\|kspace\|signal\|spectrum\|tissues\|maps\|scout\|dwi\|sources\|trace\|infov\|truth\|adc\|rois\|meta` | A stored array (complex64 bytes, or float32 for `spectrum`, `tissues`, `maps`, `scout`, `trace`, `infov`, `truth`, `adc` and `rois`, with the shape in `x-pulseos-shape`) or the result metadata. Immutable and cacheable. |
-| `POST /api/pulseos.sim.run?sessionId=&rev=&engine=&phantom=&params=&slice=&orientation=&fov=&offset=&slices=&spacing=&bValues=&settingsFrom=` | Queue a simulation; replies `202 {id}` at once. `slice` (mm), `orientation` (`axial`, `coronal`, `sagittal`), `fov` (mm, > 0: `u` or `u,v`), `offset` (`u,v` mm), `slices` (1 to 64) and `spacing` (mm) become the run's `settings`; omitted or empty means the engine's default. Returns 400 naming a bad slice value (nothing is queued) and 409 when there is no sequence or no such revision or engine. |
+| `POST /api/pulseos.sim.run?sessionId=&sequence=&rev=&engine=&phantom=&params=&slice=&orientation=&fov=&offset=&slices=&spacing=&bValues=&settingsFrom=` | Queue a simulation and return `202 {id}`. The optional `sequence` ID must match the active sequence. `slice` (mm), `orientation` (`axial`, `coronal`, `sagittal`), `fov` (mm, > 0, `u` or `u,v`), `offset` (`u,v` mm), `slices` (1 to 64) and `spacing` (mm) become the run's `settings`. Omitted or empty means the engine's default. Returns 400 naming a bad slice value (nothing is queued) and 409 for an inactive sequence or missing revision or engine. |
 | `GET /api/pulseos.sim.scout?engine=&phantom=` | The scout of a 3D phantom: `{engine, phantom, dims, fov, resultKey, centres}`; read its `scout` part from the result route. Starts the engine if needed. 404 for a one-slice phantom or an engine without `phantom_scout`. |
 | `POST /api/pulseos.sim.cancel?sessionId=&id=` | Cancel a job, or every job of the session. |
 | `POST /api/pulseos.sim.connect?engine=` | Start an engine and list its phantoms (Retry for an unavailable engine). |
@@ -43,7 +43,7 @@ The page type is `pulseos-simulation`, titled "Simulation".
 | Running | A progress bar with the engine's own progress text (`repetition 23/64`, `offset 12/34`), and a queue count |
 | Failed | The error, with Retry using the same revision, phantom, parameter set, engine and settings |
 | Engine unavailable | The launcher error and stderr tail, with Retry |
-| Stale | The shown run's revision differs from the one the Sequence tab shows (the latest when the tab has shown nothing); one click simulates that revision with the run's parameter set and settings |
+| Stale | The run belongs to another sequence or revision. The button simulates the revision shown in the Sequence tab. Auto reuses compatible 2D settings only within the same sequence. |
 
 **Views**
 
@@ -79,7 +79,7 @@ Below the plot a table lists the minimum and the `APT`, `NOE` and `MT` points. T
 - `[[sim:r<rev>/<phantom>]]` tokens do not name a set: they resolve to the latest matching run.
 - Sent chips render as "sim <phantom> r<rev>". Clicking one opens the page on that run.
 
-**Follows the Sequence tab.** The revision picker's default option is `viewer (rN)`, the revision the Sequence tab shows, which differs from the latest when the user pins an older revision there. It reads `latest (rN)` until the Sequence tab has shown something. An explicit revision overrides it. The Sequence viewer publishes `{rev, seq}` per session through the client service `pulseosSeqShown` (`@pulseos/seq-protocol`: `ShownSequenceChannel`); it is the only writer, and the page, which injects the service optionally, only reads.
+**Follows the Sequence tab.** The revision picker shows `viewer (rN)` for the revision shown in the Sequence tab, or `latest (rN)` until that tab has shown something. An explicit revision overrides it within the active sequence. The Sequence viewer publishes `{sequence, rev, seq}` per session through `pulseosSeqShown` (`ShownSequenceChannel` in `@pulseos/seq-protocol`). Switching sequences clears the pinned revision and engine settings even if the revision numbers match.
 
 **Params picker.** Lists the sets made for the chosen phantom first, then the single-entry sets. Sets whose upstream YAML is not downloaded yet stay selectable; their title says the first simulation downloads them. Changing the phantom (or engine) resets the pick to that phantom's default. The result footer shows the set, and the run label does when it is not the phantom's default. Under an engine that simulates the water pool only (`exchange: false`, the default; `bmc` is `true`), sets with MT or CEST pools (`exchangePools > 0`) are left out. A toggle next to the picker, `MT/CEST sets (N)`, lists them in a group that says the engine uses their water pool only; the chosen set is always listed. A chosen set with pools gets a muted note beside the picker (`water pool only · 1 MT/CEST pool ignored`), and Simulate stays enabled. The footer of a run says how many pools the engine ignored (`RunParams.ignoredPools`). Under an exchange engine nothing is hidden and no note shows.
 

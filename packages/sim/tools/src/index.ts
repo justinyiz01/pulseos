@@ -64,7 +64,9 @@ function sessionOf(exec: ToolRunContext, tool: string): Session {
 
 async function summaryOf(ctx: Context, sim: PulseSimService, session: Session, run: Parameters<typeof summarize>[0]): Promise<string> {
   const runs = sim.state(session).runs
-  const params = ctx.pulseSeq.revision(session, run.rev)?.params
+  // The user may have switched sequences while the simulation was running.
+  const { active, sequences } = ctx.pulseSeq.sequences(session)
+  const params = sequences[run.sequence ?? active]?.revisions.find(r => r.rev === run.rev)?.params
   const previous = previousRun(runs, run)
   const applied = await sim.result(run.resultKey).then(({ meta }) => meta.params as AppliedParams | undefined, () => undefined)
   const origin = run.params === undefined ? undefined : await sim.library().then(library => describeOrigin(library, Object.values(run.params!.entries)), () => undefined)

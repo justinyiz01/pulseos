@@ -39,6 +39,8 @@ export const SHAPE_HEADER = 'x-pulseos-shape'
 
 /** Response of {@link SIM_STATE_PATH}. */
 export interface SimPanelState {
+  /** Revision numbers are local to the active sequence. */
+  sequence: string
   /** Automatic selection for the requested revision (latest if omitted). */
   route?: SimulationRoute & { rev: number }
   runs: SimRunRecord[]

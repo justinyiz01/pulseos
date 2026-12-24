@@ -65,12 +65,13 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
 
   const state = snap.state
   const run = shownRun(snap)
+  const otherSequence = run?.sequence !== undefined && run.sequence !== snap.sequence
   const wantedRev = state === null ? null : snap.viewerRev ?? state.revisions.at(-1)?.rev ?? null
   const job = state?.jobs.find(j => j.state === 'running') ?? state?.jobs[0] ?? null
   const engineId = selectedEngine(snap)
   const engine = state?.engines.find(e => e.id === engineId) ?? null
   const jobEngine = job === null ? null : state?.engines.find(e => e.id === job.engine) ?? null
-  const failure = state?.lastFailure !== null && state?.lastFailure !== undefined && state.lastFailure.afterRuns === state.runs.length && job === null
+  const failure = state?.lastFailure && (!state.lastFailure.sequence || state.lastFailure.sequence === snap.sequence) && state.lastFailure.afterRuns === state.runs.length && job === null
     ? state.lastFailure : null
 
   return (
@@ -118,13 +119,11 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
           <button type="button" className={styles.linkButton} onClick={() => { void store.simulate({ rev: failure.rev, phantom: failure.phantom, engine: failure.engine, params: failure.params ?? null, ...(failure.engine === DWI_ENGINE ? { settingsFrom: failure.id } : slicePicks(failure.settings)) }) }}>Retry</button>
         </div>
       )}
-      {run !== null && wantedRev !== null && run.rev !== wantedRev && job === null && (
+      {run !== null && wantedRev !== null && (otherSequence || run.rev !== wantedRev) && job === null && (
         <div className={styles.bannerInfo} data-pulseos-sim-stale="">
           <span className={styles.badge}>stale</span>
-          {snap.viewerRev === null ? 'The sequence changed since this run' : 'The Sequence tab shows another revision than this run'} (r{run.rev} → r{wantedRev}).
-          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate(run.kind === 'dwi' || run.engine !== autoRoute(snap)?.engine || autoRoute(snap)?.volume
-            ? { rev: wantedRev, engine: null, phantom: null, params: null, bValues: '', ...NO_SLICE }
-            : { rev: wantedRev, phantom: run.phantom, engine: run.engine, params: run.params?.set ?? null, ...slicePicks(run.settings) }) }}>Simulate r{wantedRev}</button>
+          {otherSequence ? 'This run belongs to another sequence.' : `The sequence revision changed (r${run.rev} → r${wantedRev}).`}
+          <button type="button" className={styles.linkButton} onClick={() => { void store.simulateViewerRevision(run, wantedRev) }}>Simulate r{wantedRev}</button>
         </div>
       )}
       {state !== null && planning(snap, state)
@@ -240,7 +239,7 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
 
 function DwiControls({ snap, store }: { snap: SimSnapshot; store: SimStore }) {
   const { pick } = snap
-  const last = snap.state?.runs.findLast(r => r.kind === 'dwi' && r.rev === targetRev(snap))
+  const last = snap.state?.runs.findLast(r => r.kind === 'dwi' && r.rev === targetRev(snap) && (!r.sequence || r.sequence === snap.sequence))
   const positions = last?.kind === 'dwi' ? last.dwi.sequenceSlice.positionsMm : []
   let error
   try { parseBValues(pick.bValues) } catch (e) { error = (e as Error).message }
@@ -882,7 +881,7 @@ function SignalView({ run, store, palette, slice = 0 }: { run: ImageRunRecord; s
   useSyncExternalStore(store.subscribe, () => store.getSnapshot().loaded, () => 0)
   const stored = store.loadedPart(run.resultKey, 'signal')
   const signal = useMemo(() => (stored === undefined ? undefined : sliceOf(stored, slice)), [stored, slice])
-  const ids = store.adcIds(run.rev)
+  const ids = store.adcIds(run.rev, run.sequence)
   const [box, size] = useSize<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const [hover, setHover] = useState<{ line: number; x: number } | null>(null)

@@ -26,6 +26,8 @@ export interface RunParams {
 interface RunCommon {
   /** Run ID, unique in the session. */
   id: string
+  /** Owning sequence ID. Older simulation logs only recorded the revision number. */
+  sequence?: string
   rev: number
   seq: string
   engine: string
@@ -77,6 +79,7 @@ export type SimFailureKind = 'unavailable' | 'input' | 'engine' | 'timeout' | 'c
 /** A simulation that produced no result. */
 export interface SimFailedRecord {
   id: string
+  sequence?: string
   rev: number
   engine: string
   phantom: string

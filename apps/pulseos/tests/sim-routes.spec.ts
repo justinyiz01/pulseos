@@ -13,20 +13,31 @@ beforeEach(() => {
   const ctx = new Context()
   ctx.provide('connection', { fetch: { register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => { routes.set(route.path, route.fetch); return () => Promise.resolve() } } })
   ctx.provide('sessions', { get: () => ({}) })
-  ctx.provide('pulseSeq', {})
+  ctx.provide('pulseSeq', { active: () => 'main' })
   ctx.provide('pulseSim', {
-    state: () => ({ runs: [{ id: 'd1', engine: 'mrzero-dwi', settings: { convention: 'builder', b0: false, sliceIndex: 2, bValues: [800] } }] }),
+    state: () => ({ runs: [
+      { id: 'd1', sequence: 'main', engine: 'mrzero-dwi', settings: { convention: 'builder', b0: false, sliceIndex: 2, bValues: [800] } },
+      { id: 'd2', sequence: 'other', engine: 'mrzero-dwi', settings: { sliceIndex: 1 } },
+    ] }),
     run: (_session: unknown, request: SimRequest) => { requests.push(request); return Promise.resolve({ id: 'j1', done: Promise.resolve() }) } })
   apply(ctx)
   post = query => routes.get(SIM_RUN_PATH)!(new Request(`http://host${SIM_RUN_PATH}?sessionId=s1&${query}`, { method: 'POST' }))
 })
 
 describe('POST the run route', () => {
+  it('rejects picks submitted after another sequence with the same revision becomes active', async () => {
+    expect((await post('sequence=other&rev=1&engine=bmc')).status).toBe(409)
+    expect(requests).toHaveLength(0)
+    expect((await post('sequence=main&rev=1')).status).toBe(202)
+    expect(requests[0]!.engine).toBeUndefined()
+  })
+
   it('keeps DWI slice and RF settings when requesting all b-values from a run', async () => {
     expect((await post('engine=mrzero-dwi&settingsFrom=d1&bValues=0,800')).status).toBe(202)
     expect(requests[0]!.settings).toEqual({ sliceIndex: 2, convention: 'builder', b0: false, bValues: [0, 800] })
     expect((await post('engine=mrzero&settingsFrom=d1')).status).toBe(400)
     expect((await post('engine=mrzero-dwi&settingsFrom=missing')).status).toBe(400)
+    expect((await post('engine=mrzero-dwi&settingsFrom=d2')).status).toBe(409)
     expect(requests).toHaveLength(1)
   })
 

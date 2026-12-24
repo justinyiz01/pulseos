@@ -41,6 +41,8 @@ export interface SimSnapshot {
   readonly pinnedRun: string | null
   readonly view: SimView
   readonly phase: boolean
+  /** ID shared by the selected revision and any manual overrides. */
+  readonly sequence: string | null
   /** Revision the Sequence viewer shows; null until it has shown something. */
   readonly viewerRev: number | null
   /** Picker values; null means the viewer's revision (else the latest) / the configured default / the engine's default slice. */
@@ -61,7 +63,7 @@ export const NO_SLICE: SlicePick = { slice: null, orientation: null, fov: null, 
 
 const INITIAL: SimSnapshot = {
   status: 'loading', error: null, state: null, pinnedRun: null, view: 'image', phase: false,
-  viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, mode: null, cursor: null, toast: null, loaded: 0,
+  sequence: null, viewerRev: null, pick: { rev: null, phantom: null, engine: null, params: null, ...NO_SLICE }, showExchangeSets: false, mode: null, cursor: null, toast: null, loaded: 0,
 }
 
 /**
@@ -212,7 +214,7 @@ export function targetRev(snap: SimSnapshot): number | null {
 
 export function autoRoute(snap: SimSnapshot): SimPanelState['route'] {
   const route = snap.state?.route
-  return route?.rev === targetRev(snap) ? route : undefined
+  return snap.state?.sequence === snap.sequence && route?.rev === targetRev(snap) ? route : undefined
 }
 
 export function selectedEngine(snap: SimSnapshot): string {
@@ -287,7 +289,7 @@ export class SimStore {
   private readonly listeners = new Set<() => void>()
   private readonly parts = new Map<string, Promise<PartArray>>()
   private readonly settled = new Map<string, PartArray>()
-  private readonly adcNames = new Map<number, string[]>()
+  private readonly adcNames = new Map<string, string[]>()
   private readonly scouts = new Map<string, ScoutState>()
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
@@ -309,9 +311,11 @@ export class SimStore {
     const channel = this.viewer()
     if (channel === undefined) return
     const read = () => {
-      const viewerRev = channel.get(this.sessionId)?.rev ?? null
-      if (viewerRev === this.snapshot.viewerRev) return
-      this.set({ viewerRev })
+      const shown = channel.get(this.sessionId)
+      const sequence = shown?.sequence ?? this.snapshot.sequence
+      const viewerRev = shown?.rev ?? null
+      if (sequence === this.snapshot.sequence && viewerRev === this.snapshot.viewerRev) return
+      this.set({ sequence, viewerRev })
     }
     this.unfollow = channel.subscribe((id) => { if (id === this.sessionId) read() })
     read()
@@ -326,18 +330,21 @@ export class SimStore {
 
   private set(patch: Partial<SimSnapshot>): void {
     const next = { ...this.snapshot, ...patch }
-    if (targetRev(next) !== targetRev(this.snapshot)) {
+    const switched = this.snapshot.sequence !== null && next.sequence !== this.snapshot.sequence
+    if (switched) {
+      next.pick = INITIAL.pick
+      next.cursor = null
+      next.mode = null
+    } else if (targetRev(next) !== targetRev(this.snapshot)) {
       // Manual overrides and custom phantoms belong to the revision they were selected on.
       next.pick = { ...next.pick, engine: null, phantom: null, params: null, bValues: '', ...NO_SLICE }
     } else if (this.snapshot.state && selectedEngine(next) !== selectedEngine(this.snapshot)) {
       next.pick = { ...next.pick, phantom: null, params: null, bValues: '', ...NO_SLICE }
     }
-    // The state route reports the automatic engine for one revision. Ignore changes
-    // to the sequence viewer while the simulation toolbar pins a revision.
-    if (next.state && (next.pick.rev ?? next.viewerRev) !== (this.snapshot.pick.rev ?? this.snapshot.viewerRev)) {
-      void this.refreshAfterWrite()
-    }
+    const changed = switched || (next.pick.rev ?? next.viewerRev) !== (this.snapshot.pick.rev ?? this.snapshot.viewerRev)
     this.snapshot = next
+    // A viewer change during the very first GET needs a new route too.
+    if (changed && !patch.state && (next.state || this.inflight)) void this.refreshAfterWrite()
     for (const listener of this.listeners) listener()
   }
 
@@ -371,18 +378,20 @@ export class SimStore {
 
   private async load(): Promise<void> {
     this.followViewer()
+    const { sequence, pick, viewerRev } = this.snapshot
+    const rev = pick.rev ?? viewerRev
     let state: SimPanelState
     try {
-      const rev = this.snapshot.pick.rev ?? this.snapshot.viewerRev
-      const response = await fetch(api(SIM_STATE_PATH, { sessionId: this.sessionId, ...(rev === null ? {} : { rev }) }), { credentials: 'same-origin' })
+      const response = await fetch(api(SIM_STATE_PATH, { sessionId: this.sessionId, ...(sequence && { sequence }), ...(rev === null ? {} : { rev }) }), { credentials: 'same-origin' })
       if (!response.ok) throw await failure(response)
       state = await response.json() as SimPanelState
     } catch (error) {
       if (!this.disposed) this.set({ status: 'unavailable', error: (error as Error).message })
       return
     }
-    if (this.disposed) return
-    this.set({ state, status: 'ready', error: null })
+    if (this.disposed || sequence !== this.snapshot.sequence || rev !== (this.snapshot.pick.rev ?? this.snapshot.viewerRev)) return
+    const switched = sequence !== null && sequence !== state.sequence
+    this.set({ state, sequence: state.sequence, ...(switched && { viewerRev: null }), status: 'ready', error: null })
     // Progress is in memory on the host: poll while a job is queued or running, or an engine is starting or setting itself up.
     clearInterval(this.pollTimer)
     if (state.jobs.length > 0 || state.engines.some(e => e.status === 'starting' || e.status === 'setup') || Date.now() < this.expectUntil) this.pollTimer = setInterval(() => { void this.refresh() }, 400)
@@ -461,18 +470,20 @@ export class SimStore {
   /**
    * Element IDs of the ADC events of a revision, in acquisition order (index = signal row).
    * @param rev - revision.
+   * @param sequence - the sequence that owns the recorded signal.
    * @returns the IDs, or undefined while loading or when the model is unavailable.
    */
-  adcIds(rev: number): string[] | undefined {
-    const found = this.adcNames.get(rev)
+  adcIds(rev: number, sequence = this.snapshot.sequence): string[] | undefined {
+    const key = JSON.stringify([sequence, rev])
+    const found = this.adcNames.get(key)
     if (found !== undefined) return found
-    this.adcNames.set(rev, [])
+    this.adcNames.set(key, [])
     void (async () => {
       try {
-        const response = await fetch(api(MODEL_PATH, { sessionId: this.sessionId, rev }), { credentials: 'same-origin' })
+        const response = await fetch(api(MODEL_PATH, { sessionId: this.sessionId, rev, ...(sequence && { sequence }) }), { credentials: 'same-origin' })
         if (!response.ok) return
         const model = await response.json() as SequenceModel
-        this.adcNames.set(rev, model.events.filter(e => e.kind === 'adc').toSorted((a, b) => a.t0 - b.t0).map(e => e.id))
+        this.adcNames.set(key, model.events.filter(e => e.kind === 'adc').toSorted((a, b) => a.t0 - b.t0).map(e => e.id))
         this.set({ loaded: this.snapshot.loaded + 1 })
       } catch {
         // Without the model the signal view shows ADC indices only.
@@ -509,10 +520,25 @@ export class SimStore {
     if (!this.disposed) await this.refresh()
   }
 
+  /** The stale banner targets the Sequence viewer, even when the toolbar pins another revision. */
+  simulateViewerRevision(run: SimRunRecord, rev: number): Promise<void> {
+    const snap = this.snapshot
+    if (targetRev(snap) === rev && snap.pick.engine !== null) return this.simulate({ rev })
+    const route = autoRoute(snap)
+    const reuse = (!run.sequence || run.sequence === snap.sequence) && route?.rev === rev &&
+      !route.volume && !route.conflict && route.engine === run.engine && run.kind !== 'dwi'
+    return this.simulate({
+      rev, engine: null, bValues: '',
+      ...(reuse ? { phantom: run.phantom, params: run.params?.set ?? null, ...slicePicks(run.settings) }
+        : { phantom: null, params: null, ...NO_SLICE }),
+    })
+  }
+
   /** Queue a simulation with the picker values (or explicit overrides). */
   async simulate(overrides: Partial<SimSnapshot['pick']> & { settingsFrom?: string } = {}): Promise<void> {
     const pick = { ...this.snapshot.pick, ...overrides }
     const params: Record<string, string | number> = { sessionId: this.sessionId }
+    if (this.snapshot.sequence) params.sequence = this.snapshot.sequence
     const rev = pick.rev ?? this.snapshot.viewerRev
     if (rev !== null) params.rev = rev
     if (pick.phantom !== null) params.phantom = pick.phantom

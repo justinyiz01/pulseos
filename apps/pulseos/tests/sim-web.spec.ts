@@ -605,6 +605,30 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     expect(await panel().locator('[data-pulseos-sim-slice]').count()).toBe(0)
   }, 100_000)
 
+  it('switches from pinned GRE r1 to CEST r1 of a new sequence and reruns on auto', async () => {
+    const revision = panel().getByRole('combobox', { name: 'Revision' })
+    const engine = panel().getByRole('combobox', { name: 'Engine' })
+    await revision.selectOption('1')
+    await engine.selectOption('fake')
+    await page.getByRole('tab', { name: /Sequence/ }).first().click()
+    const viewer = page.locator('[data-pulseos-viewer]')
+    const tabs = viewer.getByRole('tablist', { name: 'Sequences in this session' })
+    await tabs.getByRole('button', { name: 'New sequence' }).click()
+    const form = viewer.getByRole('form', { name: 'New sequence' })
+    await form.getByRole('textbox').fill('CEST copy')
+    await form.getByRole('button', { name: 'Create' }).click()
+    await expect.poll(() => tabs.getByRole('tab', { selected: true }).textContent(), { timeout: 60_000 }).toBe('CEST copyr1')
+    await page.getByRole('tab', { name: /Simulation/ }).first().click()
+    await expect.poll(() => engine.locator('option:checked').textContent(), { timeout: 15_000 }).toBe('CEST (auto)')
+    expect(await revision.inputValue()).toBe('viewer')
+    const sent = page.waitForRequest(r => r.url().includes('/api/pulseos.sim.run'))
+    await panel().locator('[data-pulseos-sim-stale]').getByRole('button', { name: 'Simulate r1' }).click()
+    const query = new URL((await sent).url()).searchParams
+    expect(query.has('engine')).toBe(false)
+    expect(query.has('phantom')).toBe(false)
+    await panel().locator('canvas[aria-label^="Simulated Z-spectrum, r1, brain-cest"]').waitFor({ timeout: 30_000 })
+  }, 120_000)
+
   it('follows DSH switching to light mode', async () => {
     await page.emulateMedia({ colorScheme: 'light' })
     await expect.poll(() => panel().getAttribute('data-theme'), { timeout: 10_000 }).toBe('light')
