@@ -87,7 +87,9 @@ Below the plot a table lists the minimum and the `APT`, `NOE` and `MT` points. T
 
 ### Diffusion runs
 
-When a stored revision has diffusion weighting above 50 s/mm², the state route includes its number as `diffusionRev`. The panel shows **DWI (auto)** for that revision when no engine is specified. An explicit engine selection takes precedence. The sequence defines the axial slices and acquisition FOV. Enter a position in mm to use the nearest slice. After a run the input suggests the sequence's positions. The footer gives the actual position, timing and k-space error.
+The state route exposes `route` for the selected revision with engine, contrast and geometry flags. The automatic engine follows [Pulseq tags and sequence metadata](../../../README.md#choose-the-simulation-automatically). A volume hides slice planning. The image tab displays linked orthogonal planes, k-space browses kz and signal shows the full acquisition.
+
+For **DWI (auto)**, the sequence defines the axial slices and acquisition FOV. Enter a position in mm to use the nearest slice. After a run the input suggests the sequence's positions. The footer gives the actual position, timing and k-space error.
 
 Enter comma-separated b-values in s/mm² or leave the field blank for the lowest and highest on CPU and all on GPU. **Simulate all b-values** uses `settingsFrom` to retain that run's slice, RF convention, B0 and other settings. A one-b run has no ADC map.
 

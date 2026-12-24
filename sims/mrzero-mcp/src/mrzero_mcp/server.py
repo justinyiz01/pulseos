@@ -111,7 +111,7 @@ def build_server(out: Path, phantom_dir: Path, device: str):
         parts = write_scout(out, resultKey, scout(maps), meta)
         return {"resultKey": resultKey, "parts": parts, "phantomHash": maps.content_hash(), "centres": meta["centres"]}
 
-    @mcp.tool(name="simulate", description="Simulate a 2D Pulseq .seq file on a phantom. A 3D phantom is cut to one slice or a stack of slices first "
+    @mcp.tool(name="simulate", description="Simulate Pulseq imaging with optional 3D and non-cartesian PulseOSTags. A 2D sequence uses one slice or a stack "
               "(settings slice, orientation, fov, offset, slices, spacing; default one axial slice in the middle of the brain). "
               "Arrays are written to the result directory under resultKey; the reply carries metadata only.")
     async def simulate_tool(seqText: str, seqHash: str, phantom: str, resultKey: str, ctx: Context,

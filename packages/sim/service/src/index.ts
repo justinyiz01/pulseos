@@ -23,8 +23,9 @@ import { BUNDLED_LIBRARY_DIRECTORY, hashParams, listSets, loadLibrary, ParamSetE
 import {
   DIFFUSION_B_THRESHOLD, DWI_ENGINE, ENGINE_ERROR_PREFIX, isPartInfo, isResultKey, partByteLength, SIM_FAILED_RECORD, SIM_PROTOCOL, SIM_RUN_RECORD,
   type EngineState, type PartInfo, type PhantomInfo, type RunParams, type SimAuthor, type SimJob, type SimFailedRecord, type SimFailureKind,
-  type SimParams, type SimPart, type SimRunRecord, type SimSettings, type SimulateReply, type SliceOrientation,
+  type SimParams, type SimPart, type SimRunRecord, type SimSettings, type SimulateReply, type SimulationRoute, type SliceOrientation,
 } from '@pulseos/sim-protocol'
+import { sequenceTags } from './routing.ts'
 import { EngineConnection, EngineToolError, EngineUnavailableError } from './engine.ts'
 import { engineSetupSteps, librarySyncStep, runSetup, type SetupProgress } from './provision.ts'
 import { launchSpec, probeHost, resolveEngine, selectLauncher, type ConcreteEngine, type EngineConfig, type LaunchSpec } from './launch.ts'
@@ -155,8 +156,8 @@ export class PulseSimService extends Service {
 
   static Config: z<Partial<Config>, Config> = z.object({
     dataDir: z.string().default(join(REPO, '.pulseos-data')).description('Directory for simulation results (dataDir/sim).'),
-    engines: z.dict(EngineSchema).default({ mrzero: {}, bmc: {}, [DWI_ENGINE]: {} }).description('Simulation engines by ID; `mrzero`, `bmc` and `mrzero-dwi` have built-in defaults. A request that names no engine goes to `mrzero-dwi` (when configured) if its sequence has diffusion weighting, else to defaultEngine.'),
-    defaultEngine: z.string().default('mrzero').description('Engine used when a request names none.'),
+    engines: z.dict(EngineSchema).default({ mrzero: {}, bmc: {}, [DWI_ENGINE]: {} }).description('Simulation engines by ID; `mrzero`, `bmc` and `mrzero-dwi` have built-in defaults. Automatic routing uses PulseOSTags, CEST offsets and diffusion weighting before defaultEngine.'),
+    defaultEngine: z.string().default('mrzero').description('Engine used for normal imaging.'),
     defaultPhantom: z.string().default('brainweb-3d').description('Phantom used when a request names none and its engine sets no defaultPhantom.'),
     defaultParams: z.dict(z.string()).default({
       'brainweb-3d': 'brainweb-3t', 'bmc/brainweb-3d': 'brainweb-cest-3t', 'brainweb-axial': 'brainweb-3t', tubes: 'tubes-3t', 'contrast-grid': 'contrast-grid', voxel: 'WM_3T_default_7pool_bmsim',
@@ -181,8 +182,7 @@ export class PulseSimService extends Service {
   private readonly queues = new Map<string, string[]>()
   private readonly running = new Set<string>()
   private readonly listeners = new Set<(sessionId: string) => void>()
-  /** Largest b (s/mm², up to the first above the threshold) per sequence model hash: what routing found. */
-  private readonly diffusion = new Map<string, number>()
+  private readonly routes = new Map<string, SimulationRoute>()
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'pulseSim')
@@ -378,8 +378,11 @@ export class PulseSimService extends Service {
     if (revision === undefined) {
       throw new SimRequestError(request.rev === undefined ? 'no sequence has been built in this session yet' : `there is no revision r${request.rev}`)
     }
-    const routed = request.engine === undefined && await this.routesToDwi(revision)
-    const engine = request.engine ?? (routed ? DWI_ENGINE : this.config.defaultEngine)
+    const route = await this.simulationRoute(revision)
+    if (route.conflict && request.engine === undefined) throw new SimRequestError('Conflicting contrast tags. Choose one of normal, CEST or DWI, or specify an engine.')
+    const engine = request.engine ?? route.engine
+    const routed = request.engine === undefined && route.contrast === 'dwi'
+    if (engine === DWI_ENGINE && route.volume) throw new SimRequestError('mrzero-dwi supports a single sequence slice. A 3D DWI volume is unsupported.')
     this.connection(engine)
     const phantom = request.phantom ?? this.defaultPhantom(engine)
     const takesParams = this.engineConfigs.get(engine)!.params
@@ -413,25 +416,38 @@ export class PulseSimService extends Service {
   }
 
   /**
-   * Whether a revision's sequence has diffusion weighting: a b above {@link DIFFUSION_B_THRESHOLD} between an
-   * excitation and its first readout (see `diffusionWeighting`). Remembered per model; a model that cannot be
-   * read counts as no diffusion, so the request goes to the default engine as before.
-   * Read only stored models so previewing the route never rebuilds a revision.
-   * @param revision - the revision.
-   * @returns true if the DWI engine is configured and the model has diffusion weighting.
+   * Resolve the same route for the panel preview and the job. Only read stored builds.
+   * @param revision - revision to inspect.
+   * @returns the automatic engine and geometry for the revision.
    */
-  async routesToDwi(revision: RevisionRecord): Promise<boolean> {
-    if (!this.connections.has(DWI_ENGINE)) return false
-    let b = this.diffusion.get(revision.modelHash)
-    if (b === undefined) {
-      try {
-        b = diffusionWeighting(await this.ctx.pulseSeq.model(revision.modelHash), DIFFUSION_B_THRESHOLD).bMax
-      } catch {
-        return false
-      }
-      this.diffusion.set(revision.modelHash, b)
+  async simulationRoute(revision: RevisionRecord): Promise<SimulationRoute> {
+    const cached = this.routes.get(revision.modelHash)
+    if (cached) return cached
+    const fallback: SimulationRoute = { engine: this.config.defaultEngine, contrast: 'normal', volume: false, nonCartesian: false }
+    let text: string
+    try {
+      text = await readFile(this.ctx.pulseSeq.seqPath(revision), 'utf8')
+    } catch {
+      // A missing build is reported by the job. Keep the rest of the history accessible.
+      return fallback
     }
-    return b > DIFFUSION_B_THRESHOLD
+    const { contrast, conflict, volume, nonCartesian, offsets, bValues } = sequenceTags(text)
+    let kind = contrast ?? (offsets ? 'cest' : 'normal')
+    if (!contrast && !offsets && this.connections.has(DWI_ENGINE)) {
+      if (bValues?.some(b => b > DIFFUSION_B_THRESHOLD)) kind = 'dwi'
+      else {
+        try {
+          const model = await this.ctx.pulseSeq.model(revision.modelHash)
+          if (diffusionWeighting(model, DIFFUSION_B_THRESHOLD).bMax > DIFFUSION_B_THRESHOLD) kind = 'dwi'
+        } catch {
+          // A stored .seq can still run even when the model is unavailable.
+        }
+      }
+    }
+    const engine = kind === 'cest' ? 'bmc' : kind === 'dwi' ? DWI_ENGINE : this.config.defaultEngine
+    const route = { engine, contrast: kind, volume, nonCartesian, ...(conflict ? { conflict } : {}) }
+    this.routes.set(revision.modelHash, route)
+    return route
   }
 
   /**

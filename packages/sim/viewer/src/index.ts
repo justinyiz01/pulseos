@@ -66,7 +66,7 @@ export function apply(ctx: Context): void {
     const selected = url.searchParams.get('rev')
     const target = selected ? revisions.find(r => r.rev === Number(selected)) : revisions.at(-1)
     const body: SimPanelState = {
-      ...(target && await sim.routesToDwi(target) ? { diffusionRev: target.rev } : {}),
+      ...(target ? { route: { rev: target.rev, ...await sim.simulationRoute(target) } } : {}),
       runs: state.runs, lastFailure: state.lastFailure, jobs: sim.jobsOf(session), engines: sim.engines(), defaults: sim.defaults, paramSets: await sim.paramSets(),
       revisions: revisions.map(r => ({ rev: r.rev, seq: r.seq, cause: r.cause })),
     }

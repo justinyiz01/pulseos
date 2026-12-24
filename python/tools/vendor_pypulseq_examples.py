@@ -100,6 +100,11 @@ def adapt(source: str, script: str, sequence: str, title: str) -> str:
     body = "\n".join(out).rstrip() + "\n"
     while "\n\n\n\n" in body:
         body = body.replace("\n\n\n\n", "\n\n\n")
+    if sequence in ("radial_gre", "ute"):
+        body = body.replace("    return seq", '    seq.set_definition("PulseOSTags", "2D non-cartesian")\n'
+                            '    seq.set_definition("FOV", [fov, fov, slice_thickness])\n    seq.set_definition("Matrix", [Nx, Nx])\n    return seq')
+    elif sequence == "mprage":
+        body = body.replace("    return seq", '    seq.set_definition("PulseOSTags", "3D")\n    return seq')
     header = (
         f"# PulseOS template: {title}.\n"
         f"# Vendored from pypulseq v{PYPULSEQ_VERSION}, examples/scripts/{script}\n"

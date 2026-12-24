@@ -96,9 +96,31 @@ pnpm run test:sim:bmc  # pytest, sims/bmc-mcp (needs `uv sync --project sims/bmc
 
 Scanner limits live in `profiles/scanner/<id>.json`. The default is `generic` (3 T, 40 mT/m, 150 T/m/s). See [profiles/scanner/README.md](profiles/scanner/README.md) for fields and how to select another scanner.
 
+## Choose the simulation automatically
+
+Leave **Engine** on **auto** or omit `engine` in `sim_run`. The panel follows the selected revision. A manual choice overrides that revision. Changing revisions clears the override and picks the appropriate phantom and parameter set.
+
+| Pulseq `PulseOSTags` | Effect |
+|---|---|
+| `normal` | Use the imaging engine (MRzero by default) even when metadata suggests a different contrast. |
+| `CEST` | Use Bloch-McConnell (`bmc`) for the Z-spectrum. Supply `offsets_ppm` and matching readouts. |
+| `DWI` | Use `mrzero-dwi` for a supported spin-echo diffusion slice. |
+| `3D` | Simulate a whole volume. For MRzero imaging choose a volume phantom such as `brainweb-3d`. |
+| `non-cartesian` | Reconstruct MRzero imaging samples with a density-compensated NUFFT. |
+
+With no contrast tag, `offsets_ppm` selects CEST first. Otherwise a b-value above 50 s/mm² in `BValues_s_mm2` or the sequence model selects DWI when configured. Other sequences use the normal imaging engine. Tags belong in the Pulseq `[DEFINITIONS]` section. Combine geometry tags independently of contrast, for example in a recipe with a 3D radial readout.
+
+```python
+b.seq.set_definition("PulseOSTags", "normal 3D non-cartesian")
+b.seq.set_definition("FOV", [0.24, 0.24, 0.12])  # metres
+b.seq.set_definition("Matrix", [64, 64, 32])     # x, y, z
+```
+
+Try **2D radial gradient echo**, **2D radial UTE** or **3D MPRAGE** in the gallery. The image viewer shows linked axial, sagittal and coronal views of a volume. The signal view keeps samples in acquisition order. For non-Cartesian data the k-space view shows the FFT of the reconstructed image. See [MRzero acquisition limits](sims/mrzero-mcp/README.md#tagged-acquisitions) for sampling assumptions and supported matrices.
+
 ## Compare T1 and T2 contrast
 
-In **Start from template**, choose a spin echo below or use the existing spoiled GRE. In **Simulation**, select **mrzero**, click **Load phantoms** if needed, choose **T1/T2 contrast grid**, keep its default parameter set and press **Simulate**. The grid also works with other supported single-slice 2D Cartesian sequences.
+In **Start from template**, choose a spin echo below or use the existing spoiled GRE. In **Simulation**, keep **mrzero (auto)**, click **Load phantoms** if needed, choose **T1/T2 contrast grid**, keep its default parameter set and press **Simulate**. The grid also works with other supported 2D imaging sequences.
 
 | Template | `seq_build` recipe | TR (ms) | TE (ms) | TI (ms) |
 |---|---|---:|---:|---:|

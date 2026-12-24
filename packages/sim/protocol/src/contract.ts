@@ -126,6 +126,15 @@ export type RfConvention = typeof RF_CONVENTIONS[number]
 /** The engine that simulates spin-echo diffusion sequences; the service routes a diffusion sequence to it when a request names no engine. */
 export const DWI_ENGINE = 'mrzero-dwi'
 
+/** Engine and acquisition geometry inferred from one revision, before any manual engine choice. */
+export interface SimulationRoute {
+  engine: string
+  contrast: 'normal' | 'cest' | 'dwi'
+  volume: boolean
+  nonCartesian: boolean
+  conflict?: boolean
+}
+
 /** A b-value above this (s/mm²) between an excitation and the next readout makes a sequence a diffusion sequence. */
 export const DIFFUSION_B_THRESHOLD = 50
 
@@ -336,6 +345,9 @@ export interface PartInfo { file: string; shape: number[]; dtype: PartDtype }
 
 /** Acquisition grid the engine inferred from the ADC trajectory. */
 export interface SimGrid {
+  /** Encoded volume depth and z field of view (metres). Only image and kspace have a z axis. */
+  nz?: number
+  fovZ?: number
   /** Several slices: their number, the leading axis of every image part. */
   slices?: number
   nx: number
@@ -579,6 +591,16 @@ export function parseSimulateReply(value: unknown): SimulateReply {
   const count = (value.slice as AppliedSlice | undefined)?.slices ?? 1
   if (kind === 'spectrum') {
     if (count > 1 && (!isPartInfo(parts.maps) || parts.maps.shape[1] !== count)) throw new Error('simulate returned a map stack with the wrong slice count')
+  } else if (isObject(grid) && (grid.nz !== undefined || grid.fovZ !== undefined)) {
+    if (value.slice !== undefined || grid.slices !== undefined || typeof grid.nz !== 'number' || !Number.isInteger(grid.nz) || grid.nz < 2 ||
+        typeof grid.fovZ !== 'number' || !Number.isFinite(grid.fovZ) || grid.fovZ <= 0) throw new Error('simulate returned an invalid volume grid')
+    for (const name of IMAGE_PARTS) {
+      const { shape, dtype } = parts[name] as PartInfo
+      const expected = name === 'signal' ? [grid.adcCount, grid.samplesPerAdc] : [grid.nz, grid.ny, grid.nx]
+      if (dtype !== 'complex64' || shape.length !== expected.length || shape.some((n, i) => n !== expected[i])) {
+        throw new Error(`simulate returned a ${name} part that does not match its volume grid`)
+      }
+    }
   } else if (isObject(grid) && (count > 1 || grid.slices !== undefined)) {
     if (count < 2 || grid.slices !== count) throw new Error('simulate returned an image grid with the wrong slice count')
     for (const name of IMAGE_PARTS) {

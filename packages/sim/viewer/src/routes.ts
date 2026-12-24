@@ -1,6 +1,6 @@
 /** HTTP paths served by the simulation panel's host face. */
 import type { ParamSetInfo } from '@pulseos/sim-library'
-import type { EngineState, SimFailedRecord, SimJob, SimRunRecord, SliceOrientation } from '@pulseos/sim-protocol'
+import type { EngineState, SimFailedRecord, SimJob, SimRunRecord, SimulationRoute, SliceOrientation } from '@pulseos/sim-protocol'
 
 /** `GET ?sessionId=&rev=`: runs, jobs, engines, revisions and parameter sets. */
 export const SIM_STATE_PATH = '/api/pulseos.sim.state'
@@ -39,8 +39,8 @@ export const SHAPE_HEADER = 'x-pulseos-shape'
 
 /** Response of {@link SIM_STATE_PATH}. */
 export interface SimPanelState {
-  /** Present when the requested revision (latest if omitted) auto-routes to DWI. */
-  diffusionRev?: number
+  /** Automatic selection for the requested revision (latest if omitted). */
+  route?: SimulationRoute & { rev: number }
   runs: SimRunRecord[]
   lastFailure: (SimFailedRecord & { afterRuns: number }) | null
   jobs: SimJob[]

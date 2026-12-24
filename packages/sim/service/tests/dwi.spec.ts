@@ -43,14 +43,19 @@ const session = Session.create(brandString<SessionId>('dwi-spec'))
 const revision = (rev: number, seq: string): RevisionRecord => ({ rev, seq, modelHash: `sha256:${String(rev).repeat(64)}` }) as unknown as RevisionRecord
 /** r1 diffusion SE, r2 the same without lobes, r3 a model that cannot be read, r4 diffusion named gre (the fake DWI engine rejects it). */
 const revisions = [revision(1, 'dwi-se'), revision(2, 'se'), revision(3, 'unreadable'), revision(4, 'gre-dwi')]
-const models: Record<number, SequenceModel | null> = { 1: model(40), 2: model(0), 3: null, 4: model(40) }
+const definitions = [
+  'offsets_ppm -4 0 4', 'PulseOSTags cEsT 3D', 'Tags DWI', 'PulseOSTags normal 3D non-cartesian',
+  'BValues_s_mm2 0 800', 'PulseOSTags CEST DWI', 'PulseOSTags DWI 3D', 'Name CEST_DWI_3D # Tags DWI',
+]
+for (const [i] of definitions.entries()) revisions.push(revision(i + 5, 'test'))
+const models: Record<number, SequenceModel | null> = { 1: model(40), 2: model(0), 3: null, 4: model(40), 5: model(40), 8: model(40) }
 
 beforeAll(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'pulseos-sim-dwi-'))
   const files = new Map<number, string>()
   for (const r of revisions) {
     const file = join(scratch, `r${r.rev}.seq`)
-    await writeFile(file, r.seq === 'gre-dwi' ? `[DEFINITIONS]\nName gre_dwi\n\n${SEQ}` : SEQ)
+    await writeFile(file, r.rev >= 5 ? `[DEFINITIONS]\n${definitions[r.rev - 5]}\n\n${SEQ}` : r.seq === 'gre-dwi' ? `[DEFINITIONS]\nName gre_dwi\n\n${SEQ}` : SEQ)
     files.set(r.rev, file)
   }
   const dataDir = join(scratch, 'data')
@@ -67,8 +72,8 @@ beforeAll(async () => {
   })
   ctx.provide('sessionProjections', { register: () => Promise.resolve({ stateOf: () => ({ runs: [], lastFailure: null }) }) })
   await ctx.plugin(PulseSimService, {
-    dataDir, defaultEngine: 'fake', defaultParams: { tubes: 'tubes-3t' }, defaultPhantom: 'tubes',
-    engines: { fake: { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig, 'mrzero-dwi': { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig },
+    dataDir, defaultEngine: 'fake', defaultParams: { tubes: 'tubes-3t', voxel: 'brainweb-3t-wm' }, defaultPhantom: 'tubes',
+    engines: { bmc: { launcher: 'fake', defaultPhantom: 'voxel', fakeDelayMs: 0 } as EngineConfig, fake: { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig, 'mrzero-dwi': { launcher: 'fake', fakeDelayMs: 0 } as EngineConfig },
     idleShutdownMs: 0, libraryBaseUrl: 'http://127.0.0.1:1',
   })
   sim = ctx.pulseSim
@@ -82,6 +87,38 @@ afterAll(async () => {
 async function outcome(request: Partial<SimRequest>): Promise<SimOutcome> {
   return (await sim.run(session, { author: 'user', cause: 'test', ...request })).done
 }
+
+describe('contrast and geometry', () => {
+  it('routes CEST offsets before b estimation and applies engine-specific defaults', async () => {
+    for (const rev of [5, 6]) {
+      const done = await outcome({ rev })
+      if (!done.ok) throw new Error(done.failure.error.message)
+      expect(done.run).toMatchObject({ engine: 'bmc', phantom: 'voxel', kind: 'spectrum' })
+    }
+    expect(await sim.simulationRoute(revisions[5]!)).toMatchObject({ contrast: 'cest', volume: true })
+  })
+
+  it('honours DWI tags and b-value definitions even without a model', async () => {
+    for (const rev of [7, 9]) {
+      const done = await outcome({ rev })
+      if (!done.ok) throw new Error(done.failure.error.message)
+      expect(done.run).toMatchObject({ engine: 'mrzero-dwi', kind: 'dwi' })
+    }
+  })
+
+  it('keeps geometry independent of contrast and ignores names and comments', async () => {
+    expect(await sim.simulationRoute(revisions[7]!)).toEqual({ engine: 'fake', contrast: 'normal', volume: true, nonCartesian: true })
+    expect(await sim.simulationRoute(revisions[11]!)).toEqual({ engine: 'fake', contrast: 'normal', volume: false, nonCartesian: false })
+    const done = await outcome({ rev: 5, engine: 'fake' })
+    if (!done.ok) throw new Error(done.failure.error.message)
+    expect(done.run).toMatchObject({ grid: { cartesian: true }, engine: 'fake', phantom: 'tubes' })
+  })
+
+  it('rejects conflicting assignments and unsupported DWI volumes', async () => {
+    await expect(outcome({ rev: 10 })).rejects.toThrow('Conflicting contrast')
+    await expect(outcome({ rev: 11 })).rejects.toThrow('3D DWI')
+  })
+})
 
 describe('diffusion routing', () => {
   it('sends a diffusion sequence to mrzero-dwi when the request names no engine, without a parameter set', async () => {
@@ -107,8 +144,8 @@ describe('diffusion routing', () => {
       expect(done.run.engine).toBe('fake')
       expect(done.run.kind).not.toBe('dwi')
     }
-    expect(await sim.routesToDwi(revisions[0]!)).toBe(true)
-    expect(await sim.routesToDwi(revisions[1]!)).toBe(false)
+    expect(await sim.simulationRoute(revisions[0]!)).toMatchObject({ contrast: 'dwi' })
+    expect(await sim.simulationRoute(revisions[1]!)).toMatchObject({ contrast: 'normal' })
   })
 
   it('lets an explicit engine win over the routing', async () => {

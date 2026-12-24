@@ -72,7 +72,7 @@ The stamp is written only after the step exits 0, so a failed or cancelled step 
 | Key | Default |
 |---|---|
 | `dataDir` | `<repo>/.pulseos-data` (results in `dataDir/sim`, logs in `dataDir/logs`) |
-| `engines` | `{ mrzero: {}, bmc: {}, mrzero-dwi: {} }`; see the engine defaults below. A request that names no engine goes to `mrzero-dwi` (when configured) if the revision's sequence model has a b above 50 s/mm² between an excitation and its first readout (`diffusionWeighting` in `@pulseos/seq-protocol`, remembered per model; a model that cannot be read keeps `defaultEngine`). An explicit engine always wins; the run records `routed: 'diffusion'`. |
+| `engines` | `{ mrzero: {}, bmc: {}, mrzero-dwi: {} }`. [Automatic routing](../../../README.md#choose-the-simulation-automatically) reads the built revision's Pulseq tags, then CEST offsets, then diffusion weighting. Preview and execution share the same per-model route. A manual engine overrides contrast routing. |
 | `defaultEngine` / `defaultPhantom` | `mrzero` / `brainweb-3d` (an engine's own `defaultPhantom` wins) |
 | `defaultParams` | `{ brainweb-3d: brainweb-3t, bmc/brainweb-3d: brainweb-cest-3t, brainweb-axial: brainweb-3t, tubes: tubes-3t, contrast-grid: contrast-grid, voxel: WM_3T_default_7pool_bmsim }`: the set when a request names none, by `<engine>/<phantom>` first, then by phantom |
 | `libraryDir` | `profiles/sim-library`; upstream YAML is read from `<dataDir>/sim-library` |

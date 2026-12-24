@@ -17,6 +17,19 @@ const spectrum = {
 }
 
 describe('pulseos.sim/1 replies', () => {
+  it('checks 3D image planes and preserves the unsliced acquisition-order signal', () => {
+    const grid = { ...reply.grid, nz: 3, fovZ: 0.12, adcCount: 6, samplesPerAdc: 2 }
+    const parts = {
+      image: { ...reply.parts.image, shape: [3, 2, 2] },
+      kspace: { ...reply.parts.kspace, shape: [3, 2, 2] },
+      signal: { ...reply.parts.signal, shape: [6, 2] },
+    }
+    expect(parseSimulateReply({ ...reply, grid, parts })).toMatchObject({ grid, parts })
+    expect(() => parseSimulateReply({ ...reply, grid: { ...grid, nz: 4 }, parts })).toThrow('volume grid')
+    expect(() => parseSimulateReply({ ...reply, grid: { ...grid, slices: 3 }, parts })).toThrow('volume grid')
+    expect(() => parseSimulateReply({ ...reply, grid, parts: { ...parts, signal: parts.image } })).toThrow('signal')
+  })
+
   it('accepts a well-formed simulate reply and fills optional fields', () => {
     expect(parseSimulateReply(reply)).toMatchObject({ resultKey: key, warnings: [], device: 'unknown' })
   })

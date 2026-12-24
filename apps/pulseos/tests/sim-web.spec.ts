@@ -42,6 +42,19 @@ def build(b, p):
     b.block("readout", adc=pp.make_adc(num_samples=16, duration=0.0016, system=b.system))
 `
 
+const CEST = `import pypulseq as pp
+
+SEQUENCE = "exchange"
+PARAMS = {}
+
+def build(b, p):
+    b.seq.set_definition("PulseOSTags", "3D")
+    b.seq.set_definition("offsets_ppm", [-3.5, 0, 3.5])
+    for i in b.loop("rep", range(3)):
+        b.block("saturate", rf=pp.make_block_pulse(flip_angle=1.0, duration=0.001, system=b.system))
+        b.block("measure", adc=pp.make_adc(num_samples=16, duration=0.0016, system=b.system))
+`
+
 const INLINE_POOLS = 'water_pool: {f: 1, t1: 1, t2: 0.1}\nmt_pool: {f: 0.1, t1: 1, t2: 1e-5, k: 20, dw: 0}\ncest_pool:\n  amide: {f: 0.001, t1: 1, t2: 0.1, k: 30, dw: 3.5}\nb0: 3\n'
 
 describe.skipIf(executablePath === undefined)('simulation page in dsh web', () => {
@@ -87,6 +100,8 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
       { text: 'Simulated with exchange pools.' },
       { tool: 'seq_edit_recipe', input: { source: DIFFUSION, cause: 'build diffusion spin echo' } },
       { text: 'Built diffusion sequence.' },
+      { tool: 'seq_edit_recipe', input: { source: CEST, cause: 'build tagged CEST volume' } },
+      { text: 'Built CEST volume.' },
     ])
     scratch = mkdtempSync(join(tmpdir(), 'pulseos-sim-web-'))
     // Two managed local engines on fake uv projects: `managed` sets up in about 2.5 s, `slowly` takes a minute (to cancel).
@@ -99,7 +114,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     const overlay = join(scratch, 'test.patch.yml')
     writeFileSync(overlay, `- id: pulseos-seq-service\n  config:\n    dataDir: ${JSON.stringify(join(scratch, 'data'))}\n    confine: ${landlockAbi >= 4}\n`
       + `- id: pulseos-sim-service\n  config:\n    dataDir: ${JSON.stringify(join(scratch, 'data'))}\n    defaultEngine: fake\n    defaultPhantom: tubes\n    uv: ${JSON.stringify(quick.uv)}\n    libraryBaseUrl: http://127.0.0.1:1\n    defaultParams: { brainweb-axial: brainweb-3t, tubes: tubes-3t, voxel: brainweb-3t-wm, brain-cest: brainweb-3t }\n    engines:\n`
-      + `      mrzero-dwi:\n        launcher: fake\n      fake:\n        launcher: fake\n        fakeDelayMs: 40\n      exchanging:\n        launcher: fake\n        fakeDelayMs: 40\n        exchange: true\n${managedEngine('managed', quick)}${managedEngine('slowly', slow)}      down:\n        launcher: local\n        command: [${JSON.stringify(join(scratch, 'no-such-engine'))}]\n`
+      + `      bmc:\n        launcher: fake\n        defaultPhantom: brain-cest\n      mrzero-dwi:\n        launcher: fake\n      fake:\n        launcher: fake\n        fakeDelayMs: 40\n      exchanging:\n        launcher: fake\n        fakeDelayMs: 40\n        exchange: true\n${managedEngine('managed', quick)}${managedEngine('slowly', slow)}      down:\n        launcher: local\n        command: [${JSON.stringify(join(scratch, 'no-such-engine'))}]\n`
       + `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(scratch, 'Documents'))}\n`)
     child = spawn(process.execPath, [join(repo, 'scripts/dsh.mjs'), 'web', '--patch', overlay, '--no-open', '--host', '127.0.0.1', '--port', '0'], {
       env: { ...process.env, DSH_HOME: join(scratch, 'home'), DEEPSEEK_BASE_URL: llm.url, DEEPSEEK_API_KEY: 'mock-key' },
@@ -532,7 +547,7 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await say('Build a diffusion spin echo')
     await page.getByText('Built diffusion sequence.').waitFor({ timeout: 60_000 })
     const engine = panel().getByRole('combobox', { name: 'Engine' })
-    await engine.selectOption({ label: 'DWI (auto)' }, { timeout: 10_000 })
+    await expect.poll(() => engine.locator('option:checked').textContent(), { timeout: 10_000 }).toBe('DWI (auto)')
     expect(await panel().getByLabel('Parameter set').count()).toBe(0)
     const bValues = panel().getByLabel('b-values', { exact: true })
     await bValues.pressSequentially('0,800')
@@ -573,6 +588,22 @@ describe.skipIf(executablePath === undefined)('simulation page in dsh web', () =
     await panel().getByRole('combobox', { name: 'Parameter set' }).waitFor()
     expect(await bValues.count()).toBe(0)
   }, 90_000)
+
+  it('selects CEST from offsets and skips slice planning for a tagged volume', async () => {
+    const revision = panel().getByRole('combobox', { name: 'Revision' })
+    const engine = panel().getByRole('combobox', { name: 'Engine' })
+    await expect.poll(() => engine.locator('option:checked').textContent()).toBe('fake (auto)')
+    await revision.selectOption('viewer')
+    await say('Build the CEST volume')
+    await page.getByText('Built CEST volume.').waitFor({ timeout: 60_000 })
+    await expect.poll(() => engine.locator('option:checked').textContent(), { timeout: 15_000 }).toBe('CEST (auto)')
+    await panel().getByText('3D volume', { exact: true }).waitFor()
+    await panel().getByRole('button', { name: '▶ Simulate', exact: true }).click()
+    await panel().locator('canvas[aria-label^="Simulated Z-spectrum, r4, brain-cest"]').waitFor({ timeout: 30_000 })
+    expect(await panel().getByRole('combobox', { name: 'Slice orientation' }).count()).toBe(0)
+    expect(await panel().getByRole('tab', { name: 'Plan' }).count()).toBe(0)
+    expect(await panel().locator('[data-pulseos-sim-slice]').count()).toBe(0)
+  }, 100_000)
 
   it('follows DSH switching to light mode', async () => {
     await page.emulateMedia({ colorScheme: 'light' })

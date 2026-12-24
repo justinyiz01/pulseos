@@ -31,7 +31,7 @@ An MCP server (stdio) that simulates Pulseq `.seq` files with [MRzero-Core](http
 | `slices` | 1 | Number of slices, 1 to 64, centred on `slice`. Each is simulated on its own, so the time grows with the count. |
 | `spacing` | the voxel size along the normal | Distance in mm between slice centres (2 mm on `brainweb-3d`: contiguous slices). Each slab is the voxel holding its position, so a spacing below the voxel size repeats slabs. Every slice must lie inside the phantom. |
 
-These settings apply to 3D phantoms (`brainweb-3d`). The reply and `meta.json` then carry `slice: {orientation, position, thickness, fov}`, plus `offset` when the region is not centred and `slices`, `spacing` and `positions` (each slab's centre) for a stack: the position is the centre of the slab actually cut (mm from the phantom centre along the normal), the thickness is the voxel size along it, and `fov` is the in-plane extent (u, v) in mm. B0, B1 and the tissue maps are cut from the same voxels. A coronal or sagittal slice of `brainweb-3d` is not square (216 x 180 mm for coronal); the simulation grid follows the slab's own extents. A slice without tissue is an input error. `tubes`, `contrast-grid` and `brainweb-axial` are already one slice: they ignore these settings and return no `slice`.
+Slice settings apply to 2D sequences on 3D phantoms (`brainweb-3d`). The reply and `meta.json` then carry `slice: {orientation, position, thickness, fov}`, plus `offset` when the region is not centred and `slices`, `spacing` and `positions` (each slab's centre) for a stack: the position is the centre of the slab actually cut (mm from the phantom centre along the normal), the thickness is the voxel size along it, and `fov` is the in-plane extent (u, v) in mm. B0, B1 and the tissue maps are cut from the same voxels. A coronal or sagittal slice of `brainweb-3d` is not square (216 x 180 mm for coronal); the simulation grid follows the slab's own extents. A slice without tissue is an input error. `tubes`, `contrast-grid` and `brainweb-axial` are already one slice: they ignore these settings and return no `slice`.
 
 **Stacks.** With `slices` > 1 every array gains a leading slice axis, in order of increasing position: `signal` `[S, adc, samples]`, `kspace` and `image` `[S, ny, nx]`, and `grid.slices` is S. The tissue means and the peaks cover every slice; a slice of the stack without tissue is simulated as zero with a warning (all of them empty is an input error). Progress counts repetitions over all slices.
 
@@ -56,13 +56,22 @@ params: { set: "tubes-3t", hash: "sha256:<hex>", tissues: { "<phantom tissue or 
 
 Maps are rebuilt from the phantom's tissue fraction maps: `PD = sum(pd_t * fraction_t)`, T1 and T2 are the PD-weighted means, and voxels without PD keep the phantom's values. T2' and D stay the phantom's. `b0_inhom` and `rel_b1` act on whole maps, so the entries in use must agree; otherwise the call fails naming the two entries. The `b0` setting set to false drops the whole B0 map, offset included. Numbers written without a dot, such as `62e-3`, are accepted as upstream files use them. Bad YAML, a missing `water_pool`, or a non-positive `t1`, `t2` or `f` fails naming the entry and field. MRzero models the water pool only, so use the Bloch-McConnell engine for exchange effects.
 
-**Pipeline.** The `.seq` is parsed by MRzero. The Cartesian grid and FOV are inferred from the ADC trajectory. Then the PDG pre-pass and main pass run, and the image is reconstructed by a centred inverse FFT. That FFT equals MRzero's adjoint operator in magnitude, which `tests/test_simulate.py` checks; the adjoint itself is a dense DFT that does not fit 256² into 16 GB. Non-Cartesian trajectories fall back to the adjoint.
+## Tagged acquisitions
+
+Set `PulseOSTags` in the Pulseq `[DEFINITIONS]` section. The engine also accepts `Tags`, `Dimension` and `Trajectory` for geometry. Tags are case-insensitive. See the [recipe example](../../README.md#choose-the-simulation-automatically).
+
+- **3D** keeps the full phantom in one PDG simulation. For Cartesian readouts, x, y and z must each have regularly spaced samples forming one complete volume in any order. The engine derives the matrix and FOV from the samples. A centred 3D inverse FFT reconstructs the volume. Slice planning does not apply.
+- **non-cartesian** uses the sampled coordinates for a density-compensated adjoint NUFFT in two dimensions or, together with **3D**, three. Specify `FOV` in metres (three components) and `Matrix` in voxels (x y or x y z, 2–512 per axis, at most 256³ total). If omitted, the engine estimates isotropic radial spacing and the sampled extent and warns. Use explicit values for spirals, anisotropic grids and oversampled readouts. K-space is the FFT of the image for display. Signal remains the acquired data.
+- **2D non-cartesian** explicitly projects varying kz onto the slice centre. The radial UTE example uses this approximation for its paired half-pulses. It omits through-plane dephasing and slice-profile effects. For a volume use **3D non-cartesian**.
+- **Untagged** imaging retains the 2D Cartesian path and its checks. All paths require equal numbers of samples per acquiring repetition. A 3D acquisition returns `grid.nz`, `grid.fovZ` in metres and `[nz, ny, nx]` image and k-space arrays. Its raw signal is `[adcCount, samplesPerAdc]`. A prescribed 2D stack instead has `grid.slices` and a leading slice axis on all three arrays.
+
+**Pipeline.** The `.seq` is parsed by MRzero. The Cartesian grid and FOV are inferred from the ADC trajectory. Then the PDG pre-pass and main pass run, and the image is reconstructed by a centred inverse FFT. That FFT equals MRzero's adjoint operator in magnitude, which `tests/test_simulate.py` checks; the adjoint itself is a dense DFT that does not fit 256² into 16 GB. Slightly off-grid Cartesian lines fall back to the adjoint.
 
 **Progress and cancellation.** `notifications/progress` is sent once per sequence repetition, at most 10/s. Cancellation stops the simulation between repetitions. Jobs run one at a time per server.
 
 **Errors.** Errors in the input (unreadable `.seq`, unsupported sequence, unknown phantom, bad settings or params) are returned as plain messages. Unexpected failures start with `engine error:`.
 
-**Sequences the engine rejects.** The engine reconstructs single-slice 2D Cartesian sequences. Each message says what was found:
+**Sequences the engine rejects.** The last three checks below apply to untagged 2D imaging.
 
 | Found | Message starts |
 |---|---|

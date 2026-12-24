@@ -11,7 +11,7 @@
  *
  * Phantom `brain-cest` is the 3D stand-in for the bmc engine's head (12 x 12 x 4 voxels, 200 x 200 x 80 mm). Like
  * bmc it takes the slice settings (`slice`, `orientation`, `fov`, `offset`, `slices`, `spacing`; checked by
- * `parseSliceSettings`) and rejects any other setting. A sequence whose `Name` definition contains `3d` (as `gre3d`
+ * `parseSliceSettings`) and rejects any other setting. A 3D-tagged sequence or one whose `Name` contains `3d` (as `gre3d`
  * does) is treated as 3D and gets the whole volume, `maps` as `[T, nz, ny, nx]` and no `slice` in the reply (plus a
  * warning when slice settings were sent). Every other sequence is 2D and gets one slab per slice: the voxel slab
  * holding each position (the stack is centred on `slice`, default 0 mm, the phantom centre) along the normal of
@@ -34,6 +34,7 @@ import { parseArgs } from 'node:util'
 import { McpServer, type CallToolResult, type ServerContext } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
+import { sequenceTags } from './routing.ts'
 import { fovPair, parseSliceSettings, slabCrop, slabIndex, SLICE_ORIENTATIONS, SLICE_SETTING_KEYS, type AppliedSlice } from '@pulseos/sim-protocol'
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, 'delay-ms': { type: 'string', default: '2' }, engine: { type: 'string', default: 'fake' } } })
@@ -64,8 +65,8 @@ interface BrainCut { shape: [number, number, number]; tissue: Int8Array; slice?:
 const round3 = (value: number) => Math.round(value * 1e3) / 1e3
 const SLICE_KEYS: readonly string[] = SLICE_SETTING_KEYS
 
-/** Whether the sequence is a 3D one: its `Name` definition contains `3d`. */
-const is3d = (seqText: string) => /^Name\s+\S*3d/im.test(seqText)
+/** Also accept the Name convention used by older test fixtures. */
+const is3d = (seqText: string) => sequenceTags(seqText).volume || /^Name\s+\S*3d/im.test(seqText)
 
 function cutBrain(seqText: string, settings: Record<string, unknown>): BrainCut & { warnings: string[] } {
   const given = parseSliceSettings(settings)

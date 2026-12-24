@@ -210,8 +210,13 @@ export function targetRev(snap: SimSnapshot): number | null {
   return snap.pick.rev ?? snap.viewerRev ?? snap.state?.revisions.at(-1)?.rev ?? null
 }
 
+export function autoRoute(snap: SimSnapshot): SimPanelState['route'] {
+  const route = snap.state?.route
+  return route?.rev === targetRev(snap) ? route : undefined
+}
+
 export function selectedEngine(snap: SimSnapshot): string {
-  return snap.pick.engine ?? (snap.state?.diffusionRev === targetRev(snap) ? DWI_ENGINE : snap.state?.defaults?.engine ?? '')
+  return snap.pick.engine ?? autoRoute(snap)?.engine ?? snap.state?.defaults?.engine ?? ''
 }
 
 /**
@@ -321,7 +326,10 @@ export class SimStore {
 
   private set(patch: Partial<SimSnapshot>): void {
     const next = { ...this.snapshot, ...patch }
-    if (this.snapshot.state && selectedEngine(next) !== selectedEngine(this.snapshot)) {
+    if (targetRev(next) !== targetRev(this.snapshot)) {
+      // Manual overrides and custom phantoms belong to the revision they were selected on.
+      next.pick = { ...next.pick, engine: null, phantom: null, params: null, bValues: '', ...NO_SLICE }
+    } else if (this.snapshot.state && selectedEngine(next) !== selectedEngine(this.snapshot)) {
       next.pick = { ...next.pick, phantom: null, params: null, bValues: '', ...NO_SLICE }
     }
     // The state route reports the automatic engine for one revision. Ignore changes
@@ -512,7 +520,7 @@ export class SimStore {
     if (pick.params !== null) params.params = pick.params
     try {
       if (pick.settingsFrom) params.settingsFrom = pick.settingsFrom
-      else Object.assign(params, sliceQuery(pick))
+      else if (!autoRoute(this.snapshot)?.volume || rev !== null && rev !== targetRev(this.snapshot)) Object.assign(params, sliceQuery(pick))
       if ((pick.engine ?? selectedEngine(this.snapshot)) === DWI_ENGINE) {
         const values = parseBValues(pick.settingsFrom ? overrides.bValues : pick.bValues)
         if (values) params.bValues = values.join(',')

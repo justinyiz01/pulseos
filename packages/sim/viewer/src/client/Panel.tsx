@@ -8,7 +8,7 @@ import { autoWindow, nearestPlane, previewSlabs, stackCursor, stackVolume, voxel
 import { DwiBody } from './DwiBody.tsx'
 import { ImageCanvas, prepareCanvas, useSize } from './ImageCanvas.tsx'
 import { OrthoView } from './OrthoView.tsx'
-import { defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, picksOf, poolsText, prescriptionOf, selectedEngine, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
+import { autoRoute, defaultParams, exchangeNote, isVolume, NO_SLICE, paramChoices, phantomChoices, phantomInfo, picksOf, poolsText, prescriptionOf, selectedEngine, shownRun, slicePicks, targetRev, type PartArray, type SimSnapshot, type SimStore, type SimView } from './store.ts'
 import type { SchemeSource } from './theme.ts'
 import styles from './panel.module.css'
 
@@ -122,7 +122,7 @@ export function Panel({ sessionId, store, actions, scheme }: PanelProps) {
         <div className={styles.bannerInfo} data-pulseos-sim-stale="">
           <span className={styles.badge}>stale</span>
           {snap.viewerRev === null ? 'The sequence changed since this run' : 'The Sequence tab shows another revision than this run'} (r{run.rev} → r{wantedRev}).
-          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate(run.kind === 'dwi' || state?.diffusionRev === wantedRev
+          <button type="button" className={styles.linkButton} onClick={() => { void store.simulate(run.kind === 'dwi' || run.engine !== autoRoute(snap)?.engine || autoRoute(snap)?.volume
             ? { rev: wantedRev, engine: null, phantom: null, params: null, bValues: '', ...NO_SLICE }
             : { rev: wantedRev, phantom: run.phantom, engine: run.engine, params: run.params?.set ?? null, ...slicePicks(run.settings) }) }}>Simulate r{wantedRev}</button>
         </div>
@@ -150,7 +150,7 @@ function chosenPhantom(snap: SimSnapshot, state: SimPanelState): { engineId: str
 
 /** Whether the page shows the planning view: a 3D phantom is chosen, and the user picked Plan (or there is no run yet). */
 function planning(snap: SimSnapshot, state: SimPanelState): boolean {
-  if (selectedEngine(snap) === DWI_ENGINE || !isVolume(chosenPhantom(snap, state).info)) return false
+  if (autoRoute(snap)?.volume || selectedEngine(snap) === DWI_ENGINE || !isVolume(chosenPhantom(snap, state).info)) return false
   return (snap.mode ?? (state.runs.length === 0 && state.revisions.length > 0 ? 'plan' : 'result')) === 'plan'
 }
 
@@ -162,7 +162,8 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
   const phantom = snap.pick.phantom ?? engine?.defaultPhantom ?? state.defaults.phantom
   const info = phantomInfo(state, engineId, phantom)
   const dwi = engineId === DWI_ENGINE
-  const autoDwi = state.diffusionRev === targetRev(snap)
+  const route = autoRoute(snap)
+  const automatic = route?.contrast === 'dwi' ? 'DWI' : route?.contrast === 'cest' ? 'CEST' : state.defaults.engine
   const takesParams = engine?.params !== false
   const params = takesParams ? snap.pick.params ?? defaultParams(state, phantom, engineId) ?? '' : ''
   const choices = paramChoices(state, phantom, engine, snap.showExchangeSets, params)
@@ -205,9 +206,9 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
       {note !== null && <span className={styles.note}>{note}</span>}
       <label className={styles.chipBox} title={engine?.info ? `${engine.info.title} ${engine.info.engineVersion} · ${engine.info.device}${engine.info.gpu ? ` (${engine.info.gpu})` : ''} · ${engine.info.license}` : `${engineId}: ${engine?.status === 'setup' ? 'setting up (first run)' : engine?.status ?? 'unknown'} (starts on the first simulation)`}>
         <span className={`${styles.dot} ${dot}`} aria-label={`engine ${engine?.status ?? 'unknown'}`} />
-        <select className={styles.select} aria-label="Engine" value={snap.pick.engine === null && autoDwi ? '' : engineId} onChange={(e) => { store.setPick({ engine: e.target.value || null, phantom: null, params: null, ...NO_SLICE }) }}>
-          {autoDwi && <option value="">DWI (auto)</option>}
-          {state.engines.filter(e => e.id !== DWI_ENGINE || (!autoDwi && dwi)).map(e => <option key={e.id} value={e.id}>{e.id}{e.info ? ` ${e.info.device}` : ''}</option>)}
+        <select className={styles.select} aria-label="Engine" value={snap.pick.engine ?? ''} onChange={(e) => { store.setPick({ engine: e.target.value || null, phantom: null, params: null, ...NO_SLICE }) }}>
+          <option value="">{automatic} (auto)</option>
+          {state.engines.map(e => <option key={e.id} value={e.id}>{e.id}{e.info ? ` ${e.info.device}` : ''}</option>)}
         </select>
       </label>
       {engine && engine.phantoms === null && engine.status !== 'unavailable' && (
@@ -216,10 +217,12 @@ function Toolbar({ snap, state, store, busy }: { snap: SimSnapshot; state: SimPa
           {engine.status === 'stopped' ? 'Load phantoms' : 'Loading phantoms…'}
         </button>
       )}
-      {!dwi && isVolume(info) && <SliceControls pick={snap.pick} phantom={info} store={store} />}
+      {!dwi && !route?.volume && isVolume(info) && <SliceControls pick={snap.pick} phantom={info} store={store} />}
+      {route?.volume && <span className={styles.note}>3D volume</span>}
+      {route?.nonCartesian && <span className={styles.note}>Non-Cartesian</span>}
       {dwi && <DwiControls snap={snap} store={store} />}
       <span className={styles.spacer} />
-      {!dwi && isVolume(info) && (
+      {!dwi && !route?.volume && isVolume(info) && (
         <span className={`${styles.segmented} ${styles.modeSwitch}`} role="tablist" aria-label="Page">
           <button type="button" role="tab" aria-selected={planning(snap, state)} className={planning(snap, state) ? styles.on : ''} title="Place the slices on the phantom"
             onClick={() => { store.setMode('plan') }}>Plan</button>
@@ -389,7 +392,7 @@ function PlanView({ snap, state, store, palette }: { snap: SimSnapshot; state: S
             <button type="button" className={styles.plain} title="Put the crosshair at the centre of the slices" onClick={() => { store.setCursor(null) }}>Centre crosshair</button>
           </div>
           <div className={styles.muted}>
-            The box follows the phantom voxel grid. Each slab is {num(prescription.thickness)} mm thick ({['x', 'y', 'z'][normal]} voxel). A 3D sequence ignores the slices and is simulated on the whole phantom (bmc).
+            The box follows the phantom voxel grid. Each slab is {num(prescription.thickness)} mm thick ({['x', 'y', 'z'][normal]} voxel). A 3D sequence ignores the slices and is simulated on the whole phantom.
           </div>
         </>
       )}
@@ -481,7 +484,7 @@ function Result({ run, state, snap, store, actions, palette }: { run: SimRunReco
         {run.kind === 'dwi' && run.routed === 'diffusion' && <span title="The request named no engine and the sequence has diffusion weighting">routed to {run.engine} (diffusion)</span>}
         {run.kind === 'dwi' ? null : run.kind === 'spectrum'
           ? <span>{run.spectrum.points} offsets · {num(run.spectrum.offsetRange[0])} to {num(run.spectrum.offsetRange[1])} ppm · {num(run.spectrum.b0)} T</span>
-          : <span>{run.grid.nx}×{run.grid.ny} · acquisition FOV {num(run.grid.fov[0] * 1e3)} × {num(run.grid.fov[1] * 1e3)} mm · {run.stats.repetitions} TRs</span>}
+          : <span>{run.grid.nx}×{run.grid.ny}{run.grid.nz && `×${run.grid.nz}`}{!run.grid.cartesian && ' · non-Cartesian'} · acquisition FOV {num(run.grid.fov[0] * 1e3)} × {num(run.grid.fov[1] * 1e3)}{run.grid.fovZ && ` × ${num(run.grid.fovZ * 1e3)}`} mm · {run.stats.repetitions} TRs</span>}
         {run.params?.ignoredPools !== undefined && (
           <span title={`${run.engine} simulates the water pool only. Use the bmc engine for exchange effects.`}>{poolsText(run.params.ignoredPools)} ignored (water pool only)</span>
         )}
@@ -499,25 +502,37 @@ function stackIndex(run: ImageRunRecord, cursor: Point3 | null): number {
   return nearestPlane(positions, at[SLICE_ORIENTATIONS[run.slice.orientation].normal])
 }
 
-function ImageBody({ run, snap, store, palette, view, phase }: { run: ImageRunRecord; snap: SimSnapshot; store: SimStore; palette: Palette; view: SimView; phase: boolean }) {
+function ImageBody({ run: result, snap, store, palette, view, phase }: { run: ImageRunRecord; snap: SimSnapshot; store: SimStore; palette: Palette; view: SimView; phase: boolean }) {
+  // Only the spatial parts have planes in a 3D acquisition. The signal remains one continuous acquisition.
+  const run = useMemo(() => {
+    const { nz, fovZ, fov } = result.grid
+    if (!nz || !fovZ || view === 'signal') return result
+    const spacing = 1000 * fovZ / nz
+    const positions = Array.from({ length: nz }, (_, i) => (i - Math.floor(nz / 2)) * spacing)
+    const slice: NonNullable<ImageRunRecord['slice']> = {
+      orientation: 'axial', position: 0, thickness: spacing, spacing, positions, fov: [fov[0] * 1000, fov[1] * 1000],
+    }
+    return { ...result, slice }
+  }, [result, view])
   const tissues = Object.entries(run.stats.tissueMeans).toSorted(([, a], [, b]) => b - a)
   const top = tissues[0]?.[1] || 1
   const params = run.tissueParams
-  const count = run.grid.slices ?? 1
+  const count = run.grid.nz ?? run.grid.slices ?? 1
   const index = stackIndex(run, snap.cursor)
+  const kz = view === 'kspace' && run.grid.nz !== undefined
   return (
     <>
       {count > 1 && run.slice?.positions !== undefined && (
         <div className={styles.mapControls}>
           <label className={styles.chipBox}>
-            slice
-            <input type="range" aria-label="Slice" min={0} max={count - 1} value={index}
+            {kz ? 'kz plane' : 'slice'}
+            <input type="range" aria-label={kz ? 'kz plane' : 'Slice'} min={0} max={count - 1} value={index}
               onChange={(e) => {
                 const next = stackCursor({ slice: run.slice!, grid: run.grid }, snap.cursor)
                 next[SLICE_ORIENTATIONS[run.slice!.orientation].normal] = run.slice!.positions![Number(e.target.value)]!
                 store.setCursor(next)
               }} />
-            <span className={styles.mono}>{index + 1}/{count} · {signedMm(run.slice.positions[index]!)} mm</span>
+            <span className={styles.mono}>{index + 1}/{count}{!kz && ` · ${signedMm(run.slice.positions[index]!)} mm`}</span>
           </label>
         </div>
       )}
@@ -838,7 +853,7 @@ function ImageView({ run, store, palette, mode, slice = 0 }: { run: ImageRunReco
 function StackView({ run, snap, store, palette, phase }: { run: ImageRunRecord; snap: SimSnapshot; store: SimStore; palette: Palette; phase: boolean }) {
   useSyncExternalStore(store.subscribe, () => store.getSnapshot().loaded, () => 0)
   const stored = store.loadedPart(run.resultKey, 'image')
-  const count = run.grid.slices ?? 1
+  const count = run.grid.nz ?? run.grid.slices ?? 1
   const volume: Volume | undefined = useMemo(() => (stored === undefined || run.slice === undefined
     ? undefined
     : stackVolume(complexValues(stored.data, phase), count, { slice: run.slice, grid: run.grid })), [stored, phase, count, run.slice, run.grid])

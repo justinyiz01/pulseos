@@ -100,7 +100,9 @@ function spectrumLines(run: SpectrumRunRecord, options: SummaryOptions): string[
 function imageLines(run: ImageRunRecord, options: SummaryOptions): string[] {
   const lines: string[] = []
   const { grid, stats } = run
-  lines.push(`Acquisition: ${grid.nx} x ${grid.ny} samples, FOV ${round(grid.fov[0] * 1e3)} x ${round(grid.fov[1] * 1e3)} mm${grid.cartesian ? '' : ' (not exactly Cartesian)'}; ${stats.repetitions} repetitions simulated on a ${stats.simResolution}^2 grid, starting from full magnetisation (only the sequence's own dummy scans approach steady state).`)
+  const matrix = [grid.nx, grid.ny, ...(grid.nz ? [grid.nz] : [])].join(' x ')
+  const fov = [...grid.fov, ...(grid.fovZ ? [grid.fovZ] : [])].map(m => round(m * 1e3)).join(' x ')
+  lines.push(`Acquisition: ${matrix} ${grid.nz ? 'volume' : 'image'}, FOV ${fov} mm${grid.cartesian ? '' : ' (non-Cartesian)'}. ${stats.repetitions} repetitions starting from full magnetisation, in-plane simulation resolution ${stats.simResolution}².`)
   if (options.params !== undefined) {
     const quoted = CONTRAST_PARAMS.filter(([name]) => options.params![name] !== undefined).map(([name, f]) => `${name} ${f(options.params![name]!)}`)
     if (quoted.length > 0) lines.push(`Sequence at r${run.rev}: ${quoted.join(', ')}.`)
